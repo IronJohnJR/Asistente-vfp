@@ -134,6 +134,10 @@ export class ParseCache {
   private entries = new Map<string, CacheEntry>();
   private readonly dirty = new Set<number>();
   private readonly dir: string | undefined;
+  /** Archivos servidos desde la cache (la traza de tiempos los informa al terminar de indexar). */
+  hits = 0;
+  /** Archivos que hubo que parsear. */
+  misses = 0;
 
   constructor(
     private readonly file: string | undefined,
@@ -164,6 +168,7 @@ export class ParseCache {
   get(filePath: string, mtime: number, size: number, headersOnly: boolean): ParsedFile | undefined {
     const e = this.entries.get(filePath);
     if (!e || e.m !== mtime || e.s !== size || e.h !== headersOnly) return undefined;
+    this.hits++;
     if (!e.p) {
       e.p = unpackParsed(e.r, e.u ?? '') as ParsedFile;
       e.r = undefined;
@@ -172,6 +177,7 @@ export class ParseCache {
   }
 
   set(filePath: string, mtime: number, size: number, headersOnly: boolean, parsed: ParsedFile): void {
+    this.misses++;
     this.entries.set(filePath, { m: mtime, s: size, h: headersOnly, p: parsed });
     this.dirty.add(shardOf(filePath));
   }

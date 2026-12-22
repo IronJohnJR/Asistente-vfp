@@ -24,6 +24,7 @@ import {
 import { removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
 import { argumentTypeDiagnostics } from './features/argumentTypes';
 import { readPrg, splitLines } from './text/encoding';
+import { formatMs, readTraceMode, TraceMode, Tracer } from './trace';
 import { normalizePath, normalizeUri, uriToPath } from './uri';
 
 export interface CoreSettings {
@@ -36,6 +37,8 @@ export interface CoreSettings {
   documentSymbols: boolean;
   /** Advertir cuando el tipo de un argumento no coincide con el `AS` del parámetro. */
   argumentTypes: boolean;
+  /** Traza de tiempos en el canal de log del servidor. */
+  trace: TraceMode;
 }
 
 export interface HostOptions {
@@ -96,6 +99,7 @@ function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSetting
     fallbackComments: get('docstring.fallbackComments', true),
     documentSymbols: get('features.documentSymbols', true),
     argumentTypes: get('diagnostics.argumentTypes', true),
+    trace: readTraceMode(get('trace', 'off')),
   };
 }
 
@@ -103,6 +107,7 @@ export class LspHost {
   readonly index = new SymbolIndex();
   readonly resolver: Resolver;
   readonly api: HostApi;
+  readonly tracer: Tracer;
   private readonly plugins: VfpPlugin[];
   private readonly section: string;
   private readonly prefix: string;
@@ -130,6 +135,7 @@ export class LspHost {
     this.prefix = options.requestPrefix ?? 'asistenteVfp';
     this.source = options.diagnosticSource ?? 'Asistente VFP';
     this.resolver = new Resolver(this.index, () => this.plugins, () => this.api);
+    this.tracer = new Tracer((m) => connection.console.log(m));
     this.api = {
       connection,
       index: this.index,
@@ -140,6 +146,8 @@ export class LspHost {
       cursorContext: (uri, pos) => this.cursorContext(uri, pos),
       log: (m) => connection.console.log(m),
       reindex: () => this.reindex(),
+      tracer: this.tracer,
+      traced: (label, fn) => this.tracer.handler(label, fn),
     };
   }
 
@@ -183,6 +191,8 @@ export class LspHost {
 
   start(): void {
     const c = this.connection;
+    // Envoltorio único de los handlers: con `trace: "off"` no toma el tiempo.
+    const t = <A extends unknown[], R>(label: string, fn: (...args: A) => R): ((...args: A) => R) => this.tracer.handler(label, fn);
     c.onInitialize((params): InitializeResult => {
       const folders = (params.workspaceFolders ?? []).map((f) => uriToPath(f.uri));
       if (folders.length === 0 && params.rootUri) folders.push(uriToPath(params.rootUri));
@@ -197,9 +207,9 @@ export class LspHost {
     c.onInitialized(async () => {
       await this.loadSettings();
       c.onDidChangeConfiguration(async () => {
-        const before = JSON.stringify(this.rawSettings);
+        const before = this.settingsKey();
         await this.loadSettings();
-        if (JSON.stringify(this.rawSettings) !== before) await this.reindex();
+        if (this.settingsKey() !== before) await this.reindex();
       });
       void this.reindex();
     });
@@ -232,75 +242,93 @@ export class LspHost {
       }
     });
 
-    c.onHover(async (p) => {
-      const ctx = await this.cursorContext(p.textDocument.uri, p.position);
-      if (!ctx) return null;
-      const target = this.resolver.resolveAt(ctx);
-      if (!target || target.kind === 'none') return null;
-      const extra = this.plugins.flatMap((pl) => pl.hover?.(target, ctx, this.api) ?? []);
-      const value = hoverMarkdown(this.index, target, extra);
-      return value ? { contents: { kind: 'markdown', value }, range: target.range } : null;
-    });
-    c.onDefinition(async (p) => {
-      const ctx = await this.cursorContext(p.textDocument.uri, p.position);
-      if (!ctx) return [];
-      return definitionWithLocals(this.resolver.resolveAt(ctx), ctx);
-    });
-    c.onImplementation(async (p) => {
-      const ctx = await this.cursorContext(p.textDocument.uri, p.position);
-      if (!ctx) return [];
-      return implementationLocations(this.index, this.resolver.resolveAt(ctx));
-    });
-    c.onDeclaration(async (p) => {
-      const ctx = await this.cursorContext(p.textDocument.uri, p.position);
-      if (!ctx) return [];
-      return declarationLocations(this.resolver.resolveAt(ctx), ctx);
-    });
-    c.onTypeDefinition(async (p) => {
-      const ctx = await this.cursorContext(p.textDocument.uri, p.position);
-      if (!ctx) return [];
-      return typeDefinitionLocations(this.index, this.resolver.typeAt(ctx), ctx);
-    });
-    c.onSignatureHelp(async (p) => {
-      const ctx = await this.cursorContext(p.textDocument.uri, p.position);
-      if (!ctx) return null;
-      const fallback = (callee: string, hasReceiver: boolean) => {
-        for (const pl of this.plugins) {
-          const s = pl.signatureFallback?.(callee, hasReceiver);
-          if (s?.length) return s;
+    c.onHover(
+      t('hover', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return null;
+        const target = this.resolver.resolveAt(ctx);
+        if (!target || target.kind === 'none') return null;
+        const extra = this.plugins.flatMap((pl) => pl.hover?.(target, ctx, this.api) ?? []);
+        const value = hoverMarkdown(this.index, target, extra);
+        return value ? { contents: { kind: 'markdown', value }, range: target.range } : null;
+      }),
+    );
+    c.onDefinition(
+      t('definition', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return [];
+        return definitionWithLocals(this.resolver.resolveAt(ctx), ctx);
+      }),
+    );
+    c.onImplementation(
+      t('implementation', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return [];
+        return implementationLocations(this.index, this.resolver.resolveAt(ctx));
+      }),
+    );
+    c.onDeclaration(
+      t('declaration', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return [];
+        return declarationLocations(this.resolver.resolveAt(ctx), ctx);
+      }),
+    );
+    c.onTypeDefinition(
+      t('typeDefinition', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return [];
+        return typeDefinitionLocations(this.index, this.resolver.typeAt(ctx), ctx);
+      }),
+    );
+    c.onSignatureHelp(
+      t('signatureHelp', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return null;
+        const fallback = (callee: string, hasReceiver: boolean) => {
+          for (const pl of this.plugins) {
+            const s = pl.signatureFallback?.(callee, hasReceiver);
+            if (s?.length) return s;
+          }
+          return undefined;
+        };
+        return signatureHelp(this.index, this.resolver, ctx, fallback) ?? null;
+      }),
+    );
+    c.onDocumentSymbol(
+      t('documentSymbol', async (p) => {
+        if (this.settings.documentSymbols === false) return [];
+        const parsed = await this.parsedFor(normalizeUri(p.textDocument.uri));
+        return parsed ? documentSymbols(parsed) : [];
+      }),
+    );
+    c.onWorkspaceSymbol(t('workspaceSymbol', (p) => workspaceSymbols(this.index, p.query)));
+    c.languages.typeHierarchy.onPrepare(
+      t('typeHierarchy/prepare', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return null;
+        const items = prepareTypeHierarchy(this.resolver, ctx);
+        return items.length ? items : null;
+      }),
+    );
+    c.languages.typeHierarchy.onSupertypes(t('typeHierarchy/supertypes', (p) => supertypes(this.index, p.item)));
+    c.languages.typeHierarchy.onSubtypes(t('typeHierarchy/subtypes', (p) => subtypes(this.index, p.item)));
+    c.onCodeAction(
+      t('codeAction', async (p) => {
+        const uri = normalizeUri(p.textDocument.uri);
+        const actions: CodeAction[] = [];
+        const text = await this.getText(uri);
+        const lines = text ? splitLines(text) : [];
+        for (const d of p.context.diagnostics) {
+          const fix = removeSemicolonFix(p.textDocument.uri, d, lines[d.range.start.line] ?? '');
+          if (fix) actions.push(fix);
         }
-        return undefined;
-      };
-      return signatureHelp(this.index, this.resolver, ctx, fallback) ?? null;
-    });
-    c.onDocumentSymbol(async (p) => {
-      if (this.settings.documentSymbols === false) return [];
-      const parsed = await this.parsedFor(normalizeUri(p.textDocument.uri));
-      return parsed ? documentSymbols(parsed) : [];
-    });
-    c.onWorkspaceSymbol((p) => workspaceSymbols(this.index, p.query));
-    c.languages.typeHierarchy.onPrepare(async (p) => {
-      const ctx = await this.cursorContext(p.textDocument.uri, p.position);
-      if (!ctx) return null;
-      const items = prepareTypeHierarchy(this.resolver, ctx);
-      return items.length ? items : null;
-    });
-    c.languages.typeHierarchy.onSupertypes((p) => supertypes(this.index, p.item));
-    c.languages.typeHierarchy.onSubtypes((p) => subtypes(this.index, p.item));
-    c.onCodeAction(async (p) => {
-      const uri = normalizeUri(p.textDocument.uri);
-      const actions: CodeAction[] = [];
-      const text = await this.getText(uri);
-      const lines = text ? splitLines(text) : [];
-      for (const d of p.context.diagnostics) {
-        const fix = removeSemicolonFix(p.textDocument.uri, d, lines[d.range.start.line] ?? '');
-        if (fix) actions.push(fix);
-      }
-      for (const pl of this.plugins) {
-        if (pl.codeActions) actions.push(...(await pl.codeActions(p.textDocument.uri, p.context.diagnostics, p.range, this.api)));
-      }
-      return actions;
-    });
+        for (const pl of this.plugins) {
+          if (pl.codeActions) actions.push(...(await pl.codeActions(p.textDocument.uri, p.context.diagnostics, p.range, this.api)));
+        }
+        return actions;
+      }),
+    );
     c.onRequest(`${this.prefix}/reindex`, async () => {
       await this.reindex();
       return { files: this.index.fileCount };
@@ -326,6 +354,12 @@ export class LspHost {
       this.rawSettings = {};
     }
     this.settings = readCoreSettings(this.rawSettings[this.section] as Record<string, unknown> | undefined);
+    this.tracer.setMode(this.settings.trace);
+  }
+
+  /** Configuración que, al cambiar, obliga a reindexar. La traza no: solo enciende el cronómetro. */
+  private settingsKey(): string {
+    return JSON.stringify(this.rawSettings, (k, v) => (k === 'trace' ? undefined : v));
   }
 
   private resolveRootPath(p: string): string {
@@ -385,10 +419,22 @@ export class LspHost {
   async reindex(): Promise<void> {
     const generation = ++this.indexGeneration;
     const run = async (): Promise<void> => {
+      const startedAll = Date.now();
+      // Etapas del arranque, para la traza: con `trace: "off"` no se arma nada.
+      const etapas: string[] = [];
+      let marca = startedAll;
+      const etapa = (nombre: string): void => {
+        if (!this.tracer.timing) return;
+        const ahora = Date.now();
+        etapas.push(`${nombre} ${((ahora - marca) / 1000).toFixed(1)} s`);
+        marca = ahora;
+      };
       this.roots = await this.computeRoots();
+      etapa('raíces');
       const cacheKey = JSON.stringify({ calls: this.callNames().sort(), fb: this.settings.fallbackComments });
-      this.cache = new ParseCache(this.storagePath ? path.join(this.storagePath, 'index-cache.json') : undefined, cacheKey);
-      await this.cache.load();
+      const cache = (this.cache = new ParseCache(this.storagePath ? path.join(this.storagePath, 'index-cache.json') : undefined, cacheKey));
+      await cache.load();
+      etapa('cache');
       let progress: { begin: Function; report: Function; done: Function } | undefined;
       try {
         progress = (await this.connection.window.createWorkDoneProgress()) as unknown as typeof progress;
@@ -396,6 +442,8 @@ export class LspHost {
       } catch {
         progress = undefined;
       }
+      // Crear la barra de progreso es un ida y vuelta al cliente: en el arranque puede hacerse esperar.
+      etapa('progreso');
       const started = Date.now();
       this.index.clear();
       const total = await scanRoots(this.roots, this.index, {
@@ -407,6 +455,10 @@ export class LspHost {
         progress?.done();
         return;
       }
+      etapa('escaneo');
+      // Lo que no pasó por la cache lo salteó `parseHint` (por ejemplo los generados) o era ilegible.
+      const desdeCache = cache.hits;
+      const parseados = cache.misses;
       // Los documentos abiertos mandan sobre el disco.
       for (const uri of this.documents.keys()) this.reparseOpen(uri);
       for (const pl of this.plugins) {
@@ -423,8 +475,17 @@ export class LspHost {
       this.connection.console.log(
         `Indexados ${total} archivos .prg en ${((Date.now() - started) / 1000).toFixed(1)} s (${this.index.classNames().length} clases).`,
       );
+      if (this.tracer.timing) {
+        etapa('afterIndex');
+        const rss = Math.round(process.memoryUsage().rss / (1024 * 1024));
+        const salteados = total - desdeCache - parseados;
+        this.tracer.log(
+          `index ${((Date.now() - startedAll) / 1000).toFixed(1)} s — ${total} .prg: ${desdeCache} desde cache, ${parseados} parseados, ` +
+            `${salteados} salteados · ${etapas.join(', ')} · rss ${rss} MB`,
+        );
+      }
       for (const uri of this.documents.keys()) this.publishDiagnostics(uri);
-      await this.cache.save().catch((e: Error) => this.connection.console.error(e.message));
+      await cache.save().catch((e: Error) => this.connection.console.error(e.message));
     };
     this.indexing = run();
     await this.indexing;
@@ -518,12 +579,25 @@ export class LspHost {
   private publishDiagnostics(uri: string): void {
     const doc = this.documents.get(uri);
     if (!doc) return;
+    const timing = this.tracer.timing;
+    // Con la traza apagada no se toma ningún tiempo.
+    const t0 = timing ? this.tracer.now() : 0;
     const parsed = this.parsedFor(uri, true);
     if (!parsed) return;
+    const tramos: string[] = [];
+    let mark = t0;
+    const lap = (name: string): void => {
+      if (!timing) return;
+      const now = this.tracer.now();
+      tramos.push(`${name} ${formatMs(now - mark)} ms`);
+      mark = now;
+    };
+    lap('parse');
     const entry: FileEntry = { uri, parsed, layer: this.layerFor(uriToPath(uri)) };
     let base = parsed.diagnostics;
     for (const pl of this.plugins) if (pl.transformDiagnostics) base = pl.transformDiagnostics(base, entry, this.api);
     const diagnostics: Diagnostic[] = base.map((d) => toLspDiagnostic(d, this.source));
+    lap('core');
     const text = doc.getText();
     const lines = splitLines(text);
     if (this.settings.argumentTypes) {
@@ -532,6 +606,7 @@ export class LspHost {
       } catch (e) {
         this.connection.console.error(`Tipos de argumento: ${(e as Error).message}`);
       }
+      lap('argumentTypes');
     }
     for (const pl of this.plugins) {
       try {
@@ -539,8 +614,14 @@ export class LspHost {
       } catch (e) {
         this.connection.console.error(`${pl.id}: ${(e as Error).message}`);
       }
+      lap(pl.id);
     }
     this.connection.sendDiagnostics({ uri: doc.uri, version: doc.version, diagnostics });
+    if (timing) {
+      this.tracer.log(
+        `diagnostics ${formatMs(this.tracer.since(t0))} ms ${path.basename(uriToPath(uri))} — ${tramos.join(', ')} · ${diagnostics.length} avisos`,
+      );
+    }
   }
 }
 

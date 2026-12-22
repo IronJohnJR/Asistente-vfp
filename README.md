@@ -54,6 +54,8 @@ function ObtenerLista( tcEntidad as String, tcAtributo as String ) as String
 | `vfp.features.documentSymbols` | `true` | Apagarlo si otra extensión (zoo-tool-kit) ya da el Outline y se ve duplicado. |
 | `vfp.trace.server` | `"off"` | Traza del protocolo LSP en el panel de salida (para diagnosticar problemas). |
 
+El núcleo también lee la clave `trace` de su sección de configuración (`"timing"` registra en el canal del servidor, con el prefijo `[timing]`, cuánto tardó cada request, cada recálculo de diagnósticos y el indexado). Esta extensión no la declara todavía, porque `vfp.trace` ya está ocupada por `vfp.trace.server`; la usa el Asistente VFP Zoo como `zoo.trace`.
+
 Comando: **Asistente VFP: Reindexar workspace**.
 
 Los `.prg` se leen siempre como **Windows-1252**. El índice se guarda en una cache en el storage del workspace (carpeta `index-cache`, partida en 32 archivos; cada `.prg` se valida por fecha y tamaño). La primera indexación de un repo grande tarda decenas de segundos; las siguientes leen la cache y solo reparsean los archivos que cambiaron (en un workspace de ~17.000 archivos, pocos segundos). Si la cache no se puede guardar, el error queda en el panel de salida del servidor.

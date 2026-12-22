@@ -416,6 +416,51 @@ export class LspHost {
     };
   }
 
+  /**
+   * Barra de progreso que no bloquea. Pedirle el token al cliente (`window/workDoneProgress/create`) es un
+   * ida y vuelta que en el arranque puede tardar segundos, porque VS Code está activando extensiones: era
+   * casi la mitad del arranque (H7). Acá se pide sin esperarlo y el trabajo empieza enseguida; la barra se
+   * muestra solo si el trabajo supera `delayMs`, así que un reindexado corto ya no la hace parpadear.
+   * Si el cliente no contesta o falla, no hay barra y el indexado sigue igual.
+   */
+  private lazyProgress(title: string, message: string, delayMs = 2500): { report(percentage: number, message: string): void; done(): void } {
+    let bar: { begin: Function; report: Function; done: Function } | undefined;
+    let shown = false;
+    let ended = false;
+    let last = { percentage: 0, message };
+    const started = Date.now();
+    const show = (): void => {
+      if (!bar || shown || ended || Date.now() - started < delayMs) return;
+      shown = true;
+      bar.begin(title, last.percentage, last.message, false);
+    };
+    // Por temporizador, no solo con cada aviso de avance: así también aparece en un tramo largo y callado.
+    const timer = setTimeout(show, delayMs);
+    timer.unref?.();
+    const ready = this.connection.window.createWorkDoneProgress().then(
+      (p) => {
+        bar = p as unknown as typeof bar;
+        const esperado = Date.now() - started;
+        if (esperado >= 500) this.tracer.log(`workDoneProgress ${(esperado / 1000).toFixed(1)} s — el cliente tardó en crear la barra`);
+        show();
+      },
+      () => undefined,
+    );
+    return {
+      report: (percentage, msg) => {
+        last = { percentage, message: msg };
+        show();
+        if (shown) bar!.report(percentage, msg);
+      },
+      done: () => {
+        ended = true;
+        clearTimeout(timer);
+        // Se cierra siempre, aunque nunca se haya mostrado: el token queda registrado hasta el `end`.
+        void ready.then(() => bar?.done());
+      },
+    };
+  }
+
   async reindex(): Promise<void> {
     const generation = ++this.indexGeneration;
     const run = async (): Promise<void> => {
@@ -435,24 +480,16 @@ export class LspHost {
       const cache = (this.cache = new ParseCache(this.storagePath ? path.join(this.storagePath, 'index-cache.json') : undefined, cacheKey));
       await cache.load();
       etapa('cache');
-      let progress: { begin: Function; report: Function; done: Function } | undefined;
-      try {
-        progress = (await this.connection.window.createWorkDoneProgress()) as unknown as typeof progress;
-        progress?.begin('Asistente VFP', 0, 'Indexando fuentes…', false);
-      } catch {
-        progress = undefined;
-      }
-      // Crear la barra de progreso es un ida y vuelta al cliente: en el arranque puede hacerse esperar.
-      etapa('progreso');
+      const progress = this.lazyProgress('Asistente VFP', 'Indexando fuentes…');
       const started = Date.now();
       this.index.clear();
       const total = await scanRoots(this.roots, this.index, {
         ...this.scanOptions(),
         isCancelled: () => generation !== this.indexGeneration,
-        onProgress: (done, tot) => progress?.report(Math.round((done / Math.max(tot, 1)) * 100), `${done}/${tot} archivos`),
+        onProgress: (done, tot) => progress.report(Math.round((done / Math.max(tot, 1)) * 100), `${done}/${tot} archivos`),
       });
       if (generation !== this.indexGeneration) {
-        progress?.done();
+        progress.done();
         return;
       }
       etapa('escaneo');
@@ -463,7 +500,7 @@ export class LspHost {
       for (const uri of this.documents.keys()) this.reparseOpen(uri);
       for (const pl of this.plugins) {
         if (pl.afterIndex) {
-          progress?.report(100, `Cargando índices de ${pl.id}…`);
+          progress.report(100, `Cargando índices de ${pl.id}…`);
           try {
             await pl.afterIndex(this.api);
           } catch (e) {
@@ -471,7 +508,7 @@ export class LspHost {
           }
         }
       }
-      progress?.done();
+      progress.done();
       this.connection.console.log(
         `Indexados ${total} archivos .prg en ${((Date.now() - started) / 1000).toFixed(1)} s (${this.index.classNames().length} clases).`,
       );

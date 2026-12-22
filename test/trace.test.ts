@@ -3,10 +3,33 @@ import type { Connection } from 'vscode-languageserver';
 import { formatMs, readTraceMode, Tracer } from '../src/core/trace';
 import { LspHost } from '../src/core/lspHost';
 
-/** Connection mínima: guarda cada handler registrado por el nombre del método (`onHover`, …). */
-function fakeConnection(): { connection: Connection; handlers: Map<string, (...args: unknown[]) => unknown>; log: string[] } {
+/** Reporter de progreso espía. */
+interface FakeBar {
+  calls: string[];
+}
+
+/**
+ * Connection mínima: guarda cada handler registrado por el nombre del método (`onHover`, …).
+ * `progress` decide qué hace `createWorkDoneProgress`: por defecto falla (no hay barra).
+ */
+function fakeConnection(progress?: { bar: FakeBar; delayMs?: number; never?: boolean }): {
+  connection: Connection;
+  handlers: Map<string, (...args: unknown[]) => unknown>;
+  log: string[];
+} {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const log: string[] = [];
+  const createWorkDoneProgress = async (): Promise<unknown> => {
+    if (!progress) throw new Error('sin progreso');
+    if (progress.never) return new Promise(() => undefined);
+    if (progress.delayMs) await new Promise((r) => setTimeout(r, progress.delayMs));
+    const bar = progress.bar;
+    return {
+      begin: (title: string) => bar.calls.push(`begin:${title}`),
+      report: (pct: number) => bar.calls.push(`report:${pct}`),
+      done: () => bar.calls.push('done'),
+    };
+  };
   const sub = (prefix: string): Record<string, unknown> =>
     new Proxy(
       {},
@@ -21,11 +44,7 @@ function fakeConnection(): { connection: Connection; handlers: Map<string, (...a
     console: { log: (m: string) => log.push(m), error: (m: string) => log.push(m), warn: () => undefined, info: () => undefined },
     languages: { typeHierarchy: sub('typeHierarchy'), inlayHint: sub('inlayHint'), callHierarchy: sub('callHierarchy') },
     workspace: { getConfiguration: async () => [] },
-    window: {
-      createWorkDoneProgress: async () => {
-        throw new Error('sin progreso');
-      },
-    },
+    window: { createWorkDoneProgress },
     sendDiagnostics: () => undefined,
     listen: () => undefined,
     onRequest: (method: string, h: (...args: unknown[]) => unknown) => handlers.set(String(method), h),
@@ -131,4 +150,48 @@ describe('P1.0: handlers del núcleo', () => {
     expect(await handlers.get('onHover')!(params)).toBeNull();
     expect(await handlers.get('onDefinition')!(params)).toEqual([]);
   });
+});
+
+describe('H7: la barra de progreso no bloquea el indexado', () => {
+  it('indexa sin esperar a que el cliente cree la barra', async () => {
+    // El cliente nunca contesta: antes el indexado se quedaba esperando acá.
+    const { connection } = fakeConnection({ bar: { calls: [] }, never: true });
+    const host = new LspHost(connection, { configSection: 'zoo' });
+    const corrio = await Promise.race([
+      host.reindex().then(() => 'indexó'),
+      new Promise((r) => setTimeout(() => r('se colgó'), 3000)),
+    ]);
+    expect(corrio).toBe('indexó');
+  }, 10_000);
+
+  it('no muestra la barra cuando el trabajo termina rápido, pero cierra el token', async () => {
+    const bar: FakeBar = { calls: [] };
+    const { connection } = fakeConnection({ bar });
+    const host = new LspHost(connection, { configSection: 'zoo' });
+    await host.reindex();
+    // El token tarda un tick en resolver; `done` se encola detrás.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(bar.calls).toEqual(['done']);
+  });
+
+  it('si el cliente falla, el indexado termina igual', async () => {
+    const { connection } = fakeConnection();
+    const host = new LspHost(connection, { configSection: 'zoo' });
+    await expect(host.reindex()).resolves.toBeUndefined();
+  });
+});
+
+describe('H7: la barra sigue apareciendo cuando el trabajo es largo', () => {
+  it('se muestra si el indexado supera el umbral y se cierra al terminar', async () => {
+    const bar: FakeBar = { calls: [] };
+    const { connection } = fakeConnection({ bar });
+    const host = new LspHost(connection, {
+      configSection: 'zoo',
+      plugins: [{ id: 'lento', afterIndex: () => new Promise((r) => setTimeout(r, 2700)) }],
+    });
+    await host.reindex();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(bar.calls[0]).toMatch(/^begin:/);
+    expect(bar.calls[bar.calls.length - 1]).toBe('done');
+  }, 15_000);
 });

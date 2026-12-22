@@ -2,6 +2,7 @@ import type { CodeAction, Connection, Diagnostic, ServerCapabilities, SignatureI
 import { ParseDiagnostic, ParsedFile, Rng, VarDecl } from './model';
 import { ClassEntry, FileEntry, LayerInfo, MemberEntry, SymbolIndex } from './index/symbolIndex';
 import type { CursorContext, Resolver } from './features/resolve';
+import type { Tracer } from './trace';
 
 /** Raíz a indexar. */
 export interface RootSpec {
@@ -70,6 +71,13 @@ export interface HostApi {
   log(message: string): void;
   /** Pide reindexar todo. */
   reindex(): Promise<void>;
+  /** Cronómetro del servidor (setting `<sección>.trace`). */
+  tracer: Tracer;
+  /**
+   * Envuelve un handler LSP del plugin para que la traza registre cuánto tardó. Es el mismo
+   * envoltorio que usa el núcleo; con `trace: "off"` no toma el tiempo.
+   */
+  traced<A extends unknown[], R>(label: string, handler: (...args: A) => R): (...args: A) => R;
 }
 
 export interface VfpPlugin {

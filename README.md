@@ -18,6 +18,7 @@ Es la versión **genérica**: sirve para cualquier sistema VFP, no depende de ni
 | **Hover** | Firma, docstring `NOTE` en Markdown, jerarquía, subclases y procedencia. Si un método no tiene `NOTE`, muestra el del ancestro más cercano ("Doc heredada de X") o, como respaldo, los comentarios `*` / `*!*` / `&&` de encima. |
 | **Signature Help** | Al abrir `(` muestra los parámetros con la descripción del `NOTE`. El parámetro actual avanza con cada `,`, sin contar comas de strings, llamadas anidadas o subíndices, y funciona con llamadas partidas por `;`. |
 | **Document Links** | Subraya y vuelve clicables las referencias a archivos: `#INCLUDE archivo.h` (primero el `.h` de al lado, después el que encuentra por nombre), `OF lib.prg` en `define class`, en `local … as` y en `newobject("X", "lib.prg")`, `SET PROCEDURE TO a, b ADDITIVE`, `SET CLASSLIB TO` y `DO archivo`. No linkea `DO FORM` (el `.scx` es binario) ni lo que no esté indexado; con varios archivos del mismo nombre abre el de la carpeta más prioritaria y lo dice en el tooltip. |
+| **Semantic Tokens** | Colorea por significado encima de la gramática: clases, métodos, propiedades, variables, parámetros, procedimientos y constantes `#define`. Marca `declaration` en la definición y `deprecated` en lo que tenga `NOTE` `[Obsoleto]`. `_screen` y las globales con tipo conocido van como `defaultLibrary`. **Solo colorea lo que resuelve con certeza:** un miembro de receptor desconocido se deja sin color, porque un color afirma algo. Responde `/full`, `/range` (lo visible) y `/full/delta`. No colorea los archivos que el índice no parsea enteros (más grandes que `vfp.index.maxFileSizeKB` o que coincidan con `vfp.index.headersOnly`): ahí no tiene los símbolos, y queda el color de la gramática. |
 | **Diagnósticos** | **D1** `NOTE` huérfano (warning). **D2** comentario cuya última línea termina en `;` y se come la declaración siguiente (error, con *quick fix* "Quitar el ';' final"). |
 | **Snippets** | `note`, `notes`, `funcnote`. |
 
@@ -54,6 +55,7 @@ function ObtenerLista( tcEntidad as String, tcAtributo as String ) as String
 | `vfp.docstring.fallbackComments` | `true` | Usar comentarios clásicos cuando no hay `NOTE`. |
 | `vfp.features.documentSymbols` | `true` | Apagarlo si otra extensión ya da el Outline y se ve duplicado. |
 | `vfp.conflictingExtensions` | `[]` | Ids de extensiones que compiten con esta. Si alguna está instalada, se avisa al activar. |
+| `vfp.semanticTokens.enabled` | `true` | Colorear por significado. VS Code necesita además `editor.semanticHighlighting.enabled`. |
 | `vfp.trace.server` | `"off"` | Traza del protocolo LSP en el panel de salida (para diagnosticar problemas). |
 
 El núcleo también lee la clave `trace` de su sección de configuración (`"timing"` registra en el canal del servidor, con el prefijo `[timing]`, cuánto tardó cada request, cada recálculo de diagnósticos y el indexado). Esta extensión no la declara todavía, porque `vfp.trace` ya está ocupada por `vfp.trace.server`; la declara la extensión que lo especializa, bajo su propia sección de configuración.
@@ -65,6 +67,7 @@ Los `.prg` se leen siempre como **Windows-1252**. El índice se guarda en una ca
 ## Convivencia
 
 - Otra extensión que registre el lenguaje `foxpro` puede duplicar el Outline: apagar `vfp.features.documentSymbols`.
+- Los semantic tokens se pintan **encima** de la gramática TextMate, que sigue funcionando sola: si se apagan, el color vuelve a ser el de la gramática.
 - Una extensión que tome F12 choca con Go to Definition.
 - Una extensión construida sobre este núcleo ya incluye todo lo de esta: no conviene instalar las dos a la vez.
 - Para que se avise al activar, declarar los ids de esas extensiones en `vfp.conflictingExtensions`.

@@ -23,5 +23,6 @@ export * from './features/navigation';
 export * from './features/documentLinks';
 export * from './features/diagnostics';
 export * from './features/argumentTypes';
+export * from './features/semanticTokens';
 export * from './trace';
 export * from './lspHost';

@@ -10,7 +10,7 @@ import { TextDocument } from 'vscode-languageserver-textdocument';
 import { CodeAction, Diagnostic } from 'vscode-languageserver-types';
 import { ParsedFile } from './model';
 import { FileEntry, LayerInfo, SymbolIndex } from './index/symbolIndex';
-import { parseFile, ParseCache, scanRoots, ScanOptions } from './index/workspaceScanner';
+import { headersOnlyMatcher, parseFile, ParseCache, scanRoots, ScanOptions } from './index/workspaceScanner';
 import { DEFAULT_CALL_NAMES, parsePrg } from './parser/prgParser';
 import type { HostApi, RootSpec, VfpPlugin } from './plugin';
 import { buildCursorContext, CursorContext, Resolver } from './features/resolve';
@@ -30,6 +30,7 @@ import {
 import { documentLinks } from './features/documentLinks';
 import { removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
 import { argumentTypeDiagnostics } from './features/argumentTypes';
+import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
 import { readPrg, splitLines } from './text/encoding';
 import { formatMs, readTraceMode, TraceMode, Tracer } from './trace';
 import { normalizePath, normalizeUri, uriToPath } from './uri';
@@ -44,6 +45,8 @@ export interface CoreSettings {
   documentSymbols: boolean;
   /** Advertir cuando el tipo de un argumento no coincide con el `AS` del parámetro. */
   argumentTypes: boolean;
+  /** Colorear por significado encima de la gramática TextMate. */
+  semanticTokens: boolean;
   /** Traza de tiempos en el canal de log del servidor. */
   trace: TraceMode;
 }
@@ -106,6 +109,7 @@ function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSetting
     fallbackComments: get('docstring.fallbackComments', true),
     documentSymbols: get('features.documentSymbols', true),
     argumentTypes: get('diagnostics.argumentTypes', true),
+    semanticTokens: get('semanticTokens.enabled', true),
     trace: readTraceMode(get('trace', 'off')),
   };
 }
@@ -121,6 +125,11 @@ export class LspHost {
   private readonly source: string;
   private documents = new Map<string, TextDocument>();
   private parsedByVersion = new Map<string, { version: number; parsed: ParsedFile }>();
+  /** Último resultado de `semanticTokens/full` por documento, para responder `/full/delta`. */
+  private tokensByUri = new Map<string, { resultId: string; data: number[] }>();
+  private tokensResultId = 0;
+  /** Matcher de `index.headersOnly`, armado al primer uso y descartado al cambiar la configuración. */
+  private headersGlob: ((relPath: string) => boolean) | undefined;
   private pending = new Map<string, NodeJS.Timeout>();
   private workspaceFolders: string[] = [];
   private storagePath: string | undefined;
@@ -193,6 +202,13 @@ export class LspHost {
       codeActionProvider: { codeActionKinds: ['quickfix'] },
       documentLinkProvider: {},
     };
+    // Siempre se anuncia: al inicializar todavía no llegó la configuración del cliente. Si está
+    // apagada, los handlers devuelven vacío (igual que `documentSymbols`).
+    caps.semanticTokensProvider = {
+      legend: { tokenTypes: [...SEMANTIC_TOKEN_TYPES], tokenModifiers: [...SEMANTIC_TOKEN_MODIFIERS] },
+      full: { delta: true },
+      range: true,
+    };
     for (const p of this.plugins) caps = { ...caps, ...(p.capabilities?.() ?? {}) };
     return caps;
   }
@@ -237,6 +253,7 @@ export class LspHost {
     c.onDidCloseTextDocument(async (p) => {
       const uri = normalizeUri(p.textDocument.uri);
       this.documents.delete(uri);
+      this.tokensByUri.delete(uri);
       this.parsedByVersion.delete(uri);
       c.sendDiagnostics({ uri: p.textDocument.uri, diagnostics: [] });
       if (uri.startsWith('file:')) await this.refreshFromDisk(uri);
@@ -318,6 +335,35 @@ export class LspHost {
         return ctx ? documentLinks(ctx, this.index) : [];
       }),
     );
+    // Semantic tokens (E2.3). `/range` es lo que pide el editor para lo visible: es el camino caliente.
+    c.languages.semanticTokens.on(
+      t('semanticTokens/full', async (p) => {
+        const data = await this.encodedTokens(p.textDocument.uri);
+        if (!data) return { data: [] };
+        const resultId = String(++this.tokensResultId);
+        this.tokensByUri.set(normalizeUri(p.textDocument.uri), { resultId, data });
+        return { resultId, data };
+      }),
+    );
+    c.languages.semanticTokens.onDelta(
+      t('semanticTokens/delta', async (p) => {
+        const uri = normalizeUri(p.textDocument.uri);
+        const data = await this.encodedTokens(uri);
+        if (!data) return { data: [] };
+        const previous = this.tokensByUri.get(uri);
+        const resultId = String(++this.tokensResultId);
+        this.tokensByUri.set(uri, { resultId, data });
+        // Sin el resultado anterior que cita el cliente no hay contra qué diferenciar: va completo.
+        if (!previous || previous.resultId !== p.previousResultId) return { resultId, data };
+        return { resultId, edits: tokensDelta(previous.data, data) };
+      }),
+    );
+    c.languages.semanticTokens.onRange(
+      t('semanticTokens/range', async (p) => {
+        const data = await this.encodedTokens(p.textDocument.uri, p.range);
+        return { data: data ?? [] };
+      }),
+    );
     c.languages.typeHierarchy.onPrepare(
       t('typeHierarchy/prepare', async (p) => {
         const ctx = await this.cursorContext(p.textDocument.uri, p.position);
@@ -369,6 +415,7 @@ export class LspHost {
       this.rawSettings = {};
     }
     this.settings = readCoreSettings(this.rawSettings[this.section] as Record<string, unknown> | undefined);
+    this.headersGlob = undefined;
     this.tracer.setMode(this.settings.trace);
   }
 
@@ -422,13 +469,7 @@ export class LspHost {
       maxFileSizeKB: this.settings.maxFileSizeKB,
       callNames: this.callNames(),
       fallbackComments: this.settings.fallbackComments,
-      parseHint: (p) => {
-        for (const pl of this.plugins) {
-          const h = pl.parseHint?.(p, this.api);
-          if (h) return h;
-        }
-        return undefined;
-      },
+      parseHint: (p) => this.parseHint(p),
       cache: this.cache,
     };
   }
@@ -604,6 +645,46 @@ export class LspHost {
       const text = await this.getText(uri);
       return text === undefined ? undefined : this.parseText(uri, text);
     })();
+  }
+
+  /**
+   * ¿El índice parsea este archivo solo por encabezados, o no lo parsea? Las tres razones del
+   * escaneo: lo dice un plugin (generados), coincide con `index.headersOnly`, o pasa de
+   * `index.maxFileSizeKB`.
+   */
+  private sinModeloCompleto(uri: string, text: string): boolean {
+    if (!uri.startsWith('file:')) return false;
+    const filePath = uriToPath(uri);
+    const hint = this.parseHint(filePath);
+    if (hint?.skip) return true;
+    if (hint?.headersOnly !== undefined) return hint.headersOnly;
+    if (text.length > this.settings.maxFileSizeKB * 1024) return true;
+    this.headersGlob ??= headersOnlyMatcher(this.settings.headersOnly);
+    return this.headersGlob(normalizePath(filePath));
+  }
+
+  /** Qué dice el primer plugin que opine sobre cómo parsear este archivo. */
+  private parseHint(filePath: string): { headersOnly?: boolean; skip?: boolean } | undefined {
+    for (const pl of this.plugins) {
+      const h = pl.parseHint?.(filePath, this.api);
+      if (h) return h;
+    }
+    return undefined;
+  }
+
+  /** Tokens codificados de un documento, o de `range` (lo visible). `undefined` si está apagado o no se puede leer. */
+  private async encodedTokens(rawUri: string, range?: { start: { line: number; character: number }; end: { line: number; character: number } }): Promise<number[] | undefined> {
+    if (!this.settings.semanticTokens) return undefined;
+    const uri = normalizeUri(rawUri);
+    const text = await this.getText(uri);
+    if (text === undefined) return undefined;
+    // Un archivo que el índice no parsea entero no se colorea por significado: el color sería a
+    // medias, porque el índice no tiene sus símbolos, y son justo los que rompían el presupuesto
+    // de `/range` (2 MB y miles de identificadores por pantalla). Queda el color de la gramática.
+    if (this.sinModeloCompleto(uri, text)) return undefined;
+    const ctx = await this.cursorContext(rawUri, { line: 0, character: 0 });
+    if (!ctx) return undefined;
+    return encodeTokens(semanticTokens(ctx, this.resolver, range));
   }
 
   async getText(uri: string): Promise<string | undefined> {

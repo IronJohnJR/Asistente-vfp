@@ -61,6 +61,28 @@ function removeWhere<T>(map: Map<string, T[]>, pred: (v: T) => boolean): void {
 
 const FILETYPE_ORDER: Record<string, number> = { prg: 0, vcx: 1 };
 
+/** Resultado de una búsqueda por prefijo. */
+export interface PrefixHits<T> {
+  items: T[];
+  /** Se cortó en el límite: hay más nombres con ese prefijo. */
+  truncated: boolean;
+}
+
+/**
+ * Primera entrada de cada nombre que empieza con el prefijo. No ordena por capa (eso lo hace
+ * `classEntries`, que es caro): acá importa filtrar barato sobre decenas de miles de nombres.
+ */
+function prefixHits<T>(map: Map<string, T[]>, prefix: string, limit: number): PrefixHits<T> {
+  const p = prefix.toLowerCase();
+  const items: T[] = [];
+  for (const [name, list] of map) {
+    if (!list.length || !name.startsWith(p)) continue;
+    if (items.length >= limit) return { items, truncated: true };
+    items.push(list[0]);
+  }
+  return { items, truncated: false };
+}
+
 export class SymbolIndex {
   private files = new Map<string, FileEntry>();
   private classes = new Map<string, ClassEntry[]>();
@@ -304,6 +326,16 @@ export class SymbolIndex {
 
   classNames(): string[] {
     return [...this.classes.values()].map((l) => l[0].decl.name);
+  }
+
+  /** Clases cuyo nombre empieza con el prefijo (completion de identificador). No incluye las de `classLoader`. */
+  classesWithPrefix(prefix: string, limit: number): PrefixHits<ClassEntry> {
+    return prefixHits(this.classes, prefix, limit);
+  }
+
+  /** Procedimientos y funciones sueltas cuyo nombre empieza con el prefijo. */
+  proceduresWithPrefix(prefix: string, limit: number): PrefixHits<MemberEntry> {
+    return prefixHits(this.procs, prefix, limit);
   }
 
   /**

@@ -152,15 +152,16 @@ export interface ParsedFile {
   headersOnly?: boolean;
 }
 
-export const VFP_BASE_CLASSES = new Set(
-  [
-    'activedoc', 'checkbox', 'collection', 'column', 'combobox', 'commandbutton', 'commandgroup', 'container',
-    'control', 'cursor', 'cursoradapter', 'custom', 'dataenvironment', 'editbox', 'empty', 'exception', 'form',
-    'formset', 'grid', 'header', 'hyperlink', 'image', 'label', 'line', 'listbox', 'olecontrol', 'oleboundcontrol',
-    'optionbutton', 'optiongroup', 'page', 'pageframe', 'projecthook', 'relation', 'reportlistener', 'separator',
-    'session', 'shape', 'spinner', 'textbox', 'timer', 'toolbar', 'xmladapter', 'xmlfield', 'xmltable',
-  ],
-);
+/** Clases base de VFP, con el casing con el que se escriben (completion de `define class … as`). */
+export const VFP_BASE_CLASS_NAMES = [
+  'ActiveDoc', 'CheckBox', 'Collection', 'Column', 'ComboBox', 'CommandButton', 'CommandGroup', 'Container',
+  'Control', 'Cursor', 'CursorAdapter', 'Custom', 'DataEnvironment', 'EditBox', 'Empty', 'Exception', 'Form',
+  'FormSet', 'Grid', 'Header', 'Hyperlink', 'Image', 'Label', 'Line', 'ListBox', 'OLEControl', 'OLEBoundControl',
+  'OptionButton', 'OptionGroup', 'Page', 'PageFrame', 'ProjectHook', 'Relation', 'ReportListener', 'Separator',
+  'Session', 'Shape', 'Spinner', 'TextBox', 'Timer', 'ToolBar', 'XMLAdapter', 'XMLField', 'XMLTable',
+];
+
+export const VFP_BASE_CLASSES = new Set(VFP_BASE_CLASS_NAMES.map((n) => n.toLowerCase()));
 
 export function lower(s: string): string {
   return s.toLowerCase();

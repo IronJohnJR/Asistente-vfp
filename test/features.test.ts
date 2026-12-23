@@ -2,7 +2,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
-import { parsePrg } from '../src/core/parser/prgParser';
+import { VFP_BASE_CLASS_NAMES, VFP_BASE_CLASSES } from '../src/core/model';
+import { isPrimitiveType, parsePrg, PRIMITIVE_TYPES } from '../src/core/parser/prgParser';
 import { readPrgSync } from '../src/core/text/encoding';
 import { pathToUri } from '../src/core/uri';
 import { buildCursorContext, Resolver } from '../src/core/features/resolve';
@@ -256,5 +257,38 @@ describe('diagnósticos y outline', () => {
     const syms = documentSymbols(parsePrg(text, 'file:///x.prg'));
     const combo = syms.find((s) => s.name === 'ComboListaDinamica')!;
     expect(combo.children!.map((c) => c.name)).toContain('ObtenerLista');
+  });
+});
+
+describe('P1.1: búsqueda por prefijo y listas de tipos', () => {
+  it('classesWithPrefix filtra sin distinguir mayúsculas y avisa cuando corta', () => {
+    const hits = index.classesWithPrefix('combo', 10);
+    expect(hits.items.map((c) => c.decl.name)).toContain('ComboListaDinamica');
+    expect(hits.truncated).toBe(false);
+    expect(index.classesWithPrefix('COMBO', 10).items.length).toBe(hits.items.length);
+    expect(index.classesWithPrefix('nohaynadaasi', 10).items).toEqual([]);
+    // Con prefijo vacío entran todas, y el tope corta.
+    const todas = index.classesWithPrefix('', 1000);
+    expect(todas.items.length).toBeGreaterThan(1);
+    expect(todas.truncated).toBe(false);
+    const cortada = index.classesWithPrefix('', 1);
+    expect(cortada.items.length).toBe(1);
+    expect(cortada.truncated).toBe(true);
+  });
+
+  it('proceduresWithPrefix encuentra funciones sueltas', () => {
+    const hits = index.proceduresWithPrefix('usar', 10);
+    expect(hits.items.map((p) => p.decl.name)).toContain('UsarSuelta');
+    expect(index.proceduresWithPrefix('usarsueltax', 10).items).toEqual([]);
+  });
+
+  it('PRIMITIVE_TYPES y VFP_BASE_CLASS_NAMES no se desincronizan de sus conjuntos', () => {
+    expect(PRIMITIVE_TYPES.length).toBeGreaterThan(20);
+    for (const t of PRIMITIVE_TYPES) expect(isPrimitiveType(t), t).toBe(true);
+    expect(VFP_BASE_CLASS_NAMES.length).toBe(VFP_BASE_CLASSES.size);
+    for (const n of VFP_BASE_CLASS_NAMES) expect(VFP_BASE_CLASSES.has(n.toLowerCase()), n).toBe(true);
+    // El casing es el que se escribe: nunca todo en minúsculas.
+    expect(VFP_BASE_CLASS_NAMES).toContain('Custom');
+    expect(PRIMITIVE_TYPES).toContain('String');
   });
 });

@@ -42,7 +42,11 @@ function fakeConnection(progress?: { bar: FakeBar; delayMs?: number; never?: boo
     );
   const base: Record<string, unknown> = {
     console: { log: (m: string) => log.push(m), error: (m: string) => log.push(m), warn: () => undefined, info: () => undefined },
-    languages: { typeHierarchy: sub('typeHierarchy'), inlayHint: sub('inlayHint'), callHierarchy: sub('callHierarchy') },
+    // Catch-all: cada namespace de `languages` (typeHierarchy, semanticTokens, …) se arma al pedirlo,
+    // para que agregar uno nuevo en el núcleo no rompa este doble.
+    languages: new Proxy({} as Record<string, unknown>, {
+      get: (t, prop: string) => (t[prop] ??= sub(prop)),
+    }),
     workspace: { getConfiguration: async () => [] },
     window: { createWorkDoneProgress },
     sendDiagnostics: () => undefined,

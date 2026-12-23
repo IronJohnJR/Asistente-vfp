@@ -194,7 +194,7 @@ const MAX_CHAIN_NESTING = 16;
 
 export class Resolver {
   constructor(
-    private readonly index: SymbolIndex,
+    readonly index: SymbolIndex,
     private readonly plugins: () => VfpPlugin[],
     private readonly api: () => HostApi,
   ) {}

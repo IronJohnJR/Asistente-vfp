@@ -7,3 +7,4 @@ esbuild.mjs
 vitest.config.ts
 tsconfig.json
 .gitignore
+*.code-workspace

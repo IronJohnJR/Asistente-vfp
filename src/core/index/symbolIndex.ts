@@ -1,3 +1,4 @@
+import * as path from 'path';
 import { ClassDecl, DocInfo, MemberDecl, ParsedFile, VFP_BASE_CLASSES } from '../model';
 import { baseNameNoExt, uriToPath } from '../uri';
 
@@ -23,6 +24,15 @@ export interface FileEntry {
    * undefined: el nombre del archivo del URI. null: no se registra (índices sintéticos).
    */
   lookupName?: string | null;
+}
+
+/**
+ * Archivo que el índice conoce por su nombre pero no parsea (por ahora los `.h` de `#INCLUDE`).
+ * No entra en `allFiles()`: no tiene modelo.
+ */
+export interface AuxFile {
+  path: string;
+  layer: LayerInfo;
 }
 
 export interface ClassEntry {
@@ -90,6 +100,7 @@ export class SymbolIndex {
   private members = new Map<string, MemberEntry[]>();
   private children = new Map<string, ClassEntry[]>();
   private filesByBase = new Map<string, string[]>();
+  private auxFiles = new Map<string, AuxFile[]>();
   private loaderMisses = new Set<string>();
   /**
    * Carga perezosa de una clase que no está en el índice (por ejemplo, generados por nombre de archivo).
@@ -152,6 +163,7 @@ export class SymbolIndex {
     this.members.clear();
     this.children.clear();
     this.filesByBase.clear();
+    this.auxFiles.clear();
     this.loaderMisses.clear();
     this.version++;
   }
@@ -322,6 +334,20 @@ export class SymbolIndex {
 
   filesNamed(baseName: string): string[] {
     return this.filesByBase.get(baseNameNoExt(baseName).toLowerCase()) ?? [];
+  }
+
+  /** Registra un archivo que no se parsea y solo se busca por nombre (`.h`). */
+  addAuxFile(filePath: string, layer: LayerInfo): void {
+    const key = path.basename(filePath).toLowerCase();
+    const list = this.auxFiles.get(key);
+    if (list) list.push({ path: filePath, layer });
+    else this.auxFiles.set(key, [{ path: filePath, layer }]);
+  }
+
+  /** Archivos auxiliares con ese nombre (con extensión), el de capa más prioritaria primero. */
+  auxFilesNamed(fileName: string): AuxFile[] {
+    const list = this.auxFiles.get(path.basename(fileName).toLowerCase());
+    return list ? [...list].sort((a, b) => a.layer.priority - b.layer.priority) : [];
   }
 
   classNames(): string[] {

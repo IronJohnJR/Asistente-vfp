@@ -17,6 +17,7 @@ Es la versión **genérica**: sirve para cualquier sistema VFP, no depende de do
 | **Type Hierarchy** | Supertipos y subtipos nativos de VS Code. |
 | **Hover** | Firma, docstring `NOTE` en Markdown, jerarquía, subclases y procedencia. Si un método no tiene `NOTE`, muestra el del ancestro más cercano ("Doc heredada de X") o, como respaldo, los comentarios `*` / `*!*` / `&&` de encima. |
 | **Signature Help** | Al abrir `(` muestra los parámetros con la descripción del `NOTE`. El parámetro actual avanza con cada `,`, sin contar comas de strings, llamadas anidadas o subíndices, y funciona con llamadas partidas por `;`. |
+| **Document Links** | Subraya y vuelve clicables las referencias a archivos: `#INCLUDE archivo.h` (primero el `.h` de al lado, después el que encuentra por nombre), `OF lib.prg` en `define class`, en `local … as` y en `newobject("X", "lib.prg")`, `SET PROCEDURE TO a, b ADDITIVE`, `SET CLASSLIB TO` y `DO archivo`. No linkea `DO FORM` (el `.scx` es binario) ni lo que no esté indexado; con varios archivos del mismo nombre abre el de la carpeta más prioritaria y lo dice en el tooltip. |
 | **Diagnósticos** | **D1** `NOTE` huérfano (warning). **D2** comentario cuya última línea termina en `;` y se come la declaración siguiente (error, con *quick fix* "Quitar el ';' final"). |
 | **Snippets** | `note`, `notes`, `funcnote`. |
 

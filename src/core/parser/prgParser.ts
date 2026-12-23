@@ -32,11 +32,17 @@ export interface ParseOptions {
 
 export const DEFAULT_CALL_NAMES = ['createobject', 'newobject'];
 
-const NON_CLASS_TYPES = new Set([
-  'string', 'character', 'integer', 'number', 'numeric', 'logical', 'boolean', 'date', 'datetime', 'object',
-  'variant', 'void', 'currency', 'double', 'float', 'memo', 'general', 'binary', 'blob', 'varbinary', 'array',
-  'long', 'single', 'short', 'any',
-]);
+/**
+ * Tipos que no son clases, con el casing con el que se escriben en Organic (completion de
+ * `local x as …`, `function F() as …`). Los usa `isPrimitiveType`.
+ */
+export const PRIMITIVE_TYPES = [
+  'String', 'Character', 'Integer', 'Number', 'Numeric', 'Logical', 'Boolean', 'Date', 'DateTime', 'Object',
+  'Variant', 'Void', 'Currency', 'Double', 'Float', 'Memo', 'General', 'Binary', 'Blob', 'VarBinary', 'Array',
+  'Long', 'Single', 'Short', 'Any',
+];
+
+const NON_CLASS_TYPES = new Set(PRIMITIVE_TYPES.map((t) => t.toLowerCase()));
 
 export function isPrimitiveType(t: string | undefined): boolean {
   return !t || NON_CLASS_TYPES.has(t.toLowerCase());

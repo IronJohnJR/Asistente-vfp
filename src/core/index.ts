@@ -14,6 +14,7 @@ export * from './features/resolve';
 export * from './features/hover';
 export * from './features/signatureHelp';
 export * from './features/navigation';
+export * from './features/documentLinks';
 export * from './features/diagnostics';
 export * from './features/argumentTypes';
 export * from './trace';

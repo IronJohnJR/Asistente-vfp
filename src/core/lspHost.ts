@@ -21,6 +21,7 @@ import {
   supertypes,
   workspaceSymbols,
 } from './features/navigation';
+import { documentLinks } from './features/documentLinks';
 import { removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
 import { argumentTypeDiagnostics } from './features/argumentTypes';
 import { readPrg, splitLines } from './text/encoding';
@@ -184,6 +185,7 @@ export class LspHost {
       workspaceSymbolProvider: true,
       signatureHelpProvider: { triggerCharacters: ['(', ','], retriggerCharacters: [')'] },
       codeActionProvider: { codeActionKinds: ['quickfix'] },
+      documentLinkProvider: {},
     };
     for (const p of this.plugins) caps = { ...caps, ...(p.capabilities?.() ?? {}) };
     return caps;
@@ -303,6 +305,13 @@ export class LspHost {
       }),
     );
     c.onWorkspaceSymbol(t('workspaceSymbol', (p) => workspaceSymbols(this.index, p.query)));
+    c.onDocumentLinks(
+      t('documentLink', async (p) => {
+        // El archivo entero: el contexto se arma igual, con el cursor al principio.
+        const ctx = await this.cursorContext(p.textDocument.uri, { line: 0, character: 0 });
+        return ctx ? documentLinks(ctx, this.index) : [];
+      }),
+    );
     c.languages.typeHierarchy.onPrepare(
       t('typeHierarchy/prepare', async (p) => {
         const ctx = await this.cursorContext(p.textDocument.uri, p.position);
@@ -401,6 +410,8 @@ export class LspHost {
   private scanOptions(): ScanOptions {
     return {
       exclude: this.settings.exclude,
+      // Los `.h` solo se registran por nombre, para los links de `#INCLUDE`.
+      auxExtensions: ['h'],
       headersOnly: this.settings.headersOnly,
       maxFileSizeKB: this.settings.maxFileSizeKB,
       callNames: this.callNames(),

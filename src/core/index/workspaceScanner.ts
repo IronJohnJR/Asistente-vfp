@@ -17,6 +17,11 @@ export interface ScanOptions {
   fallbackComments: boolean;
   /** Pista por archivo de los plugins (por ejemplo, encabezados para generados). */
   parseHint?: (filePath: string) => { headersOnly?: boolean; skip?: boolean } | undefined;
+  /**
+   * Extensiones que se registran solo por nombre, sin parsear (`['h']` para `#INCLUDE`). Van en el
+   * mismo recorrido que los `.prg`: un glob aparte recorrería el árbol dos veces.
+   */
+  auxExtensions?: string[];
   cache?: ParseCache;
   onProgress?: (done: number, total: number) => void;
   isCancelled?: () => boolean;
@@ -226,10 +231,11 @@ export class ParseCache {
   }
 }
 
-export async function listPrgFiles(root: string, exclude: string[]): Promise<string[]> {
+export async function listPrgFiles(root: string, exclude: string[], auxExtensions: string[] = []): Promise<string[]> {
+  const patterns = ['**/*.prg', ...auxExtensions.map((e) => `**/*.${e.replace(/^\./, '')}`)];
   // Rutas relativas: con `absolute: true` fast-glob aplica los ignore sobre la ruta completa, y una raíz
   // que está dentro de `obj\` (los stubs de dovfp) quedaría excluida entera por `**/obj/**`.
-  const rel = await fg('**/*.prg', {
+  const rel = await fg(patterns, {
     cwd: root,
     onlyFiles: true,
     caseSensitiveMatch: false,
@@ -281,12 +287,20 @@ export async function parseFile(
 export async function scanRoots(roots: RootSpec[], index: SymbolIndex, options: ScanOptions): Promise<number> {
   const work: { file: string; layer: LayerInfo; headers: boolean }[] = [];
   const seen = new Set<string>();
+  const seenAux = new Set<string>();
   for (const root of roots) {
     if (!fs.existsSync(root.path)) continue;
     const isHeaders = headersOnlyMatcher(options.headersOnly);
-    const files = await listPrgFiles(root.path, options.exclude);
+    const files = await listPrgFiles(root.path, options.exclude, options.auxExtensions);
     for (const f of files) {
       const norm = normalizePath(f);
+      // Auxiliares (.h): se registran por nombre y no se parsean ni van a la cache.
+      if (!/\.prg$/i.test(norm)) {
+        if (seenAux.has(norm)) continue;
+        seenAux.add(norm);
+        index.addAuxFile(norm, root.layer);
+        continue;
+      }
       if (seen.has(norm)) continue;
       seen.add(norm);
       work.push({ file: norm, layer: root.layer, headers: isHeaders(path.relative(root.path, norm)) });

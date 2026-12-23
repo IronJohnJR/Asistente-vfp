@@ -1,7 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
+import fg from 'fast-glob';
 import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
+import { scanRoots } from '../src/core/index/workspaceScanner';
 import { VFP_BASE_CLASS_NAMES, VFP_BASE_CLASSES } from '../src/core/model';
 import { isPrimitiveType, parsePrg, PRIMITIVE_TYPES } from '../src/core/parser/prgParser';
 import { readPrgSync } from '../src/core/text/encoding';
@@ -10,6 +12,7 @@ import { buildCursorContext, Resolver } from '../src/core/features/resolve';
 import { hoverMarkdown } from '../src/core/features/hover';
 import { signatureHelp } from '../src/core/features/signatureHelp';
 import { definitionWithLocals, documentSymbols, implementationLocations, typeDefinitionLocations } from '../src/core/features/navigation';
+import { documentLinks } from '../src/core/features/documentLinks';
 import { removeSemicolonFix, toLspDiagnostic } from '../src/core/features/diagnostics';
 import { ARG_TYPE_MISMATCH, argumentTypeDiagnostics, typeGroup } from '../src/core/features/argumentTypes';
 import type { HostApi } from '../src/core/plugin';
@@ -26,6 +29,11 @@ const texts = new Map<string, string>();
 function load(dir: string, layer: LayerInfo): void {
   for (const f of fs.readdirSync(path.join(FIXTURES, dir))) {
     const p = path.join(FIXTURES, dir, f);
+    // Los `.h` no se parsean: el índice solo los conoce por nombre (links de `#INCLUDE`).
+    if (!/\.prg$/i.test(f)) {
+      index.addAuxFile(p, layer);
+      continue;
+    }
     const text = readPrgSync(p);
     const uri = pathToUri(p);
     texts.set(`${dir}/${f}`, text);
@@ -290,5 +298,122 @@ describe('P1.1: búsqueda por prefijo y listas de tipos', () => {
     // El casing es el que se escribe: nunca todo en minúsculas.
     expect(VFP_BASE_CLASS_NAMES).toContain('Custom');
     expect(PRIMITIVE_TYPES).toContain('String');
+  });
+});
+
+describe('P1.2: document links (E2.2)', () => {
+  const rel = 'misc/Enlaces.prg';
+  const lineas = (): string[] => texts.get(rel)!.split(/\r\n|\n|\r/);
+
+  interface Link {
+    text: string;
+    line: number;
+    target: string;
+    tooltip: string;
+  }
+
+  function links(): Link[] {
+    const ls = lineas();
+    const ctx = ctxAt(rel, '#INCLUDE');
+    return documentLinks(ctx, index).map((l) => ({
+      text: ls[l.range.start.line].substring(l.range.start.character, l.range.end.character),
+      line: l.range.start.line,
+      target: (l.target ?? '').toLowerCase(),
+      tooltip: l.tooltip ?? '',
+    }));
+  }
+
+  /** Links de la línea física que contiene `needle`. */
+  function enLinea(all: Link[], needle: string): Link[] {
+    const n = lineas().findIndex((t) => t.includes(needle));
+    expect(n, needle).toBeGreaterThanOrEqual(0);
+    return all.filter((l) => l.line === n);
+  }
+
+  it('#include resuelve primero al lado del archivo', () => {
+    const [l] = enLinea(links(), '#INCLUDE build.h');
+    expect(l.text).toBe('build.h');
+    // Hay otro build.h en `drawing`, con capa más prioritaria: gana el de al lado igual.
+    expect(l.target.endsWith('misc/build.h')).toBe(true);
+  });
+
+  it('#include entre comillas resuelve por el índice, por precedencia de capa', () => {
+    const [l] = enLinea(links(), '#INCLUDE "erroresFTP.h"');
+    // El link va sobre el nombre, sin las comillas.
+    expect(l.text).toBe('erroresFTP.h');
+    expect(l.target.endsWith('feline/erroresftp.h')).toBe(true);
+    expect(l.tooltip).toContain('2 archivos');
+  });
+
+  it('no se linkea lo que no existe', () => {
+    const all = links();
+    expect(enLinea(all, '#include NoExiste.h')).toEqual([]);
+    expect(enLinea(all, 'do NoExisteNada')).toEqual([]);
+  });
+
+  it('SET PROCEDURE TO a, b ADDITIVE da un link por archivo y ninguno por ADDITIVE', () => {
+    const ls = enLinea(links(), 'SET PROCEDURE TO ComboListaDinamica, Firmas ADDITIVE');
+    expect(ls.map((l) => l.text)).toEqual(['ComboListaDinamica', 'Firmas']);
+    expect(ls[0].target.endsWith('drawing/combolistadinamica.prg')).toBe(true);
+    expect(ls[1].target.endsWith('misc/firmas.prg')).toBe(true);
+  });
+
+  it('SET CLASSLIB TO con ADDITIVE abreviado no linkea el ADD', () => {
+    const ls = enLinea(links(), 'set classlib to ComboListaDinamica add');
+    expect(ls.map((l) => l.text)).toEqual(['ComboListaDinamica']);
+  });
+
+  it('SET PROCEDURE TO (expresión) no se linkea', () => {
+    expect(enLinea(links(), 'SET PROCEDURE TO (tcRuta)')).toEqual([]);
+  });
+
+  it('OF lib.prg linkea en define class y en un local', () => {
+    const all = links();
+    const clase = enLinea(all, 'define class Enlaces');
+    const local = enLinea(all, 'local loCombo as');
+    expect(clase.map((l) => l.text)).toEqual(['ComboListaDinamica.prg']);
+    expect(local.map((l) => l.text)).toEqual(['ComboListaDinamica.prg']);
+    expect(local[0].target.endsWith('drawing/combolistadinamica.prg')).toBe(true);
+  });
+
+  it('DO archivo sí, DO CASE y DO WHILE no', () => {
+    const all = links();
+    expect(enLinea(all, 'do Firmas').map((l) => l.text)).toEqual(['Firmas']);
+    expect(enLinea(all, 'do case')).toEqual([]);
+    expect(enLinea(all, 'do while')).toEqual([]);
+  });
+
+  it('NewObject linkea la librería del segundo argumento', () => {
+    const ls = enLinea(links(), 'NewObject(');
+    expect(ls.map((l) => l.text)).toEqual(['ComboListaDinamica.prg']);
+  });
+
+  it('comentarios y strings no se linkean', () => {
+    const all = links();
+    expect(enLinea(all, '&& SET PROCEDURE TO Firmas')).toEqual([]);
+    expect(enLinea(all, '"lista of Firmas.prg"')).toEqual([]);
+  });
+});
+
+describe('P1.2: escaneo de archivos auxiliares', () => {
+  it('registra los .h por nombre, sin parsearlos ni contarlos', async () => {
+    const idx = new SymbolIndex();
+    const total = await scanRoots([{ path: FIXTURES, layer: WS }], idx, {
+      exclude: [],
+      headersOnly: [],
+      maxFileSizeKB: 512,
+      callNames: ['createobject', 'newobject'],
+      fallbackComments: true,
+      auxExtensions: ['h'],
+    });
+    const prgs = fg.sync('**/*.prg', { cwd: FIXTURES, caseSensitiveMatch: false });
+    // El total son los .prg: los auxiliares no se parsean.
+    expect(total).toBe(prgs.length);
+    expect([...idx.allFiles()].length).toBe(prgs.length);
+    expect(idx.auxFilesNamed('build.h').length).toBe(2);
+    expect(idx.auxFilesNamed('BUILD.H').length).toBe(2);
+    expect(idx.auxFilesNamed('noexiste.h')).toEqual([]);
+    idx.clear();
+    expect(idx.auxFilesNamed('build.h')).toEqual([]);
   });
 });

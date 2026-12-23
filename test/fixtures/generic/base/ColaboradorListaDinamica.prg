@@ -8,7 +8,7 @@ define class ColaboradorListaDinamica as AppSession of AppSession.prg
 	&& Cada producto lo extiende ( <Proyecto>_ColaboradorListaDinamica, via CrearObjetoPorProducto ) implementando
 	&& ObtenerConcepto y ObtenerColeccionConcepto, y cayendo con dodefault() a su padre en el otherwise.
 	&& Varias claves Entidad.Atributo pueden compartir un mismo concepto, y por lo tanto una misma coleccion.
-	&& La base define las claves de las entidades del ADN de Base (presentes en todos los productos).
+	&& La base define las claves de las entidades del ADN de la base (presentes en todos los productos).
 	&& Si no hay definicion para la clave se devuelve una coleccion vacia (no se levantan excepciones).
 
 	*-----------------------------------------------------------------------------------------

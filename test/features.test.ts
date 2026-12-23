@@ -341,7 +341,7 @@ describe('P1.2: document links (E2.2)', () => {
     const [l] = enLinea(links(), '#INCLUDE "erroresFTP.h"');
     // El link va sobre el nombre, sin las comillas.
     expect(l.text).toBe('erroresFTP.h');
-    expect(l.target.endsWith('productoA/erroresftp.h')).toBe(true);
+    expect(l.target.endsWith('productoa/erroresftp.h')).toBe(true);
     expect(l.tooltip).toContain('2 archivos');
   });
 

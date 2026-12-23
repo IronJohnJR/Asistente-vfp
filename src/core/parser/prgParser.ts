@@ -33,7 +33,7 @@ export interface ParseOptions {
 export const DEFAULT_CALL_NAMES = ['createobject', 'newobject'];
 
 /**
- * Tipos que no son clases, con el casing con el que se escriben en Organic (completion de
+ * Tipos que no son clases, con el casing con el que los escribe el framework (completion de
  * `local x as …`, `function F() as …`). Los usa `isPrimitiveType`.
  */
 export const PRIMITIVE_TYPES = [
@@ -571,7 +571,7 @@ export function memberLocals(lines: string[], member: MemberDecl): VarDecl[] {
  *   así que un nombre de 20 caracteres mantenía vivo el archivo entero mientras estuviera en el índice;
  * - los arrays armados con push reservan capacidad de sobra;
  * - las propiedades en `undefined` ocupan lugar.
- * En Dragonfish (~17.000 .prg) baja el heap del índice de ~2,5 GB a ~1,3 GB.
+ * En un sistema real de ~17.000 .prg baja el heap del índice de ~2,5 GB a ~1,3 GB.
  */
 export function compactParsed<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;

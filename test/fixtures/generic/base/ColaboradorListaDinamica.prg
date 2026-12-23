@@ -1,4 +1,4 @@
-define class ColaboradorListaDinamica as ZooSession of ZooSession.prg
+define class ColaboradorListaDinamica as AppSession of AppSession.prg
 
 	#if .f.
 		local this as ColaboradorListaDinamica of ColaboradorListaDinamica.prg
@@ -8,12 +8,12 @@ define class ColaboradorListaDinamica as ZooSession of ZooSession.prg
 	&& Cada producto lo extiende ( <Proyecto>_ColaboradorListaDinamica, via CrearObjetoPorProducto ) implementando
 	&& ObtenerConcepto y ObtenerColeccionConcepto, y cayendo con dodefault() a su padre en el otherwise.
 	&& Varias claves Entidad.Atributo pueden compartir un mismo concepto, y por lo tanto una misma coleccion.
-	&& La base define las claves de las entidades del ADN de Drawing (presentes en todos los productos).
+	&& La base define las claves de las entidades del ADN de la base (presentes en todos los productos).
 	&& Si no hay definicion para la clave se devuelve una coleccion vacia (no se levantan excepciones).
 
 	*-----------------------------------------------------------------------------------------
-	function ObtenerColeccion( tcEntidad as String, tcAtributo as String, tlListado as Boolean ) as zoocoleccion OF zoocoleccion.prg
-		local lcConcepto as String, loRetorno as zoocoleccion OF zoocoleccion.prg
+	function ObtenerColeccion( tcEntidad as String, tcAtributo as String, tlListado as Boolean ) as appcoleccion OF appcoleccion.prg
+		local lcConcepto as String, loRetorno as appcoleccion OF appcoleccion.prg
 
 		lcConcepto = this.ObtenerConcepto( this.ObtenerClave( tcEntidad, tcAtributo ) )
 		loRetorno = null
@@ -85,6 +85,6 @@ define class ColaboradorListaDinamica as ZooSession of ZooSession.prg
 	endfunc
 enddefine
 
-define class ItemOpcionListaDinamica as ItemValorEtiqueta of ZooComboBox.prg
+define class ItemOpcionListaDinamica as ItemValorEtiqueta of AppComboBox.prg
 	lDefault = .F.
 enddefine

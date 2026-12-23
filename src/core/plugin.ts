@@ -49,7 +49,7 @@ export interface StringCallContext {
 }
 
 export interface TypeResolver {
-  /** Tipo de una cadena de receptor (`['_screen','zoo','app']`). undefined = no sabe. */
+  /** Tipo de una cadena de receptor (`['_screen','app','sesion']`). undefined = no sabe. */
   resolveChain(chain: string[], ctx: CursorContext, api: HostApi): TypeResult | undefined;
 }
 

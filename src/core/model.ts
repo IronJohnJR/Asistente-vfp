@@ -104,7 +104,7 @@ export interface CallArg {
 
 export interface CallSite {
   callee: string;
-  /** Texto del receptor antes de `.callee` (por ejemplo `_screen.zoo`), o vacío. */
+  /** Texto del receptor antes de `.callee` (por ejemplo `_screen.app`), o vacío. */
   receiver: string;
   args: CallArg[];
   range: Rng;

@@ -120,7 +120,15 @@
         "vfp.features.documentSymbols": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Proveer el Outline. Apagarlo si otra extensión (por ejemplo zoo-tool-kit) ya lo provee y se ven duplicados."
+          "markdownDescription": "Proveer el Outline. Apagarlo si otra extensión ya lo provee y se ven duplicados."
+        },
+        "vfp.conflictingExtensions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Ids de extensiones que compiten con esta (registran el lenguaje `foxpro`, toman F12 o duplican el Outline). Si alguna está instalada, se avisa al activar. Ejemplo: `[\"publisher.otra-extension-vfp\"]`."
         },
         "vfp.trace.server": {
           "type": "string",

@@ -4,7 +4,7 @@ import { scanRoots } from '../src/core/index/workspaceScanner';
 
 /**
  * Medición sobre un repo real. Solo corre con VFP_BENCH_ROOT definido, por ejemplo:
- *   VFP_BENCH_ROOT=c:/LinceV3/Organic.Drawing npx vitest run test/bench.test.ts
+ *   VFP_BENCH_ROOT=c:/ruta/a/un/sistema/vfp npx vitest run test/bench.test.ts
  */
 const root = process.env.VFP_BENCH_ROOT;
 

@@ -1,4 +1,4 @@
-/** API pública del núcleo. La importan otras extensiones (por ejemplo Asistente-vfp-zoo). */
+/** API pública del núcleo. La importan las extensiones que lo especializan para un framework. */
 export * from './model';
 export * from './uri';
 export * from './plugin';

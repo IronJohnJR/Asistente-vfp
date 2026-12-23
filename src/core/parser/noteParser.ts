@@ -2,7 +2,7 @@ import { DocInfo, DocParam, ParseDiagnostic, Rng } from '../model';
 import { isDeclarationLine, ScannedLine } from '../text/scanner';
 
 /**
- * Docstrings `NOTE` (convención propuesta en Organic, utilizable por cualquier sistema VFP).
+ * Docstrings `NOTE` (convención opcional, utilizable por cualquier sistema VFP).
  *
  *   DocBlock   := NoteLine ( ContLine )*            ; líneas unidas por ';' final
  *   Body       := [ "[" Categoria "]" ] Resumen ( Detalle )* [ Parametros ] [ Retorna ] [ Ejemplo ]

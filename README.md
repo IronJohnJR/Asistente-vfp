@@ -2,7 +2,7 @@
 
 Extensión de VS Code para Visual FoxPro (`.prg`): navegación semántica, ayuda contextual y **docstrings `NOTE`**.
 
-Es la versión **genérica**: sirve para cualquier sistema VFP, no depende de dovfp ni de un framework en particular, y solo lee fuentes `.prg`. La versión con el conocimiento del framework Organic (productos, fábricas, `.symbols`, stubs, VCX) es **Asistente-vfp-zoo** (repo hermano `code.extensions\Asistente-vfp-zoo`), que reutiliza este núcleo.
+Es la versión **genérica**: sirve para cualquier sistema VFP, no depende de ningún framework en particular, y solo lee fuentes `.prg`. El conocimiento de un framework concreto (productos, fábricas, símbolos externos, stubs, VCX) va en una extensión aparte, que reutiliza este núcleo a través de su API pública y su sistema de plugins.
 
 ## Funcionalidades
 
@@ -52,10 +52,11 @@ function ObtenerLista( tcEntidad as String, tcAtributo as String ) as String
 | `vfp.index.headersOnly` | `["**/*Generated*/**"]` | Archivos que se indexan solo por `define class` / `function` / `procedure` (código generado voluminoso). |
 | `vfp.index.maxFileSizeKB` | `512` | Más grandes que esto: solo encabezados. |
 | `vfp.docstring.fallbackComments` | `true` | Usar comentarios clásicos cuando no hay `NOTE`. |
-| `vfp.features.documentSymbols` | `true` | Apagarlo si otra extensión (zoo-tool-kit) ya da el Outline y se ve duplicado. |
+| `vfp.features.documentSymbols` | `true` | Apagarlo si otra extensión ya da el Outline y se ve duplicado. |
+| `vfp.conflictingExtensions` | `[]` | Ids de extensiones que compiten con esta. Si alguna está instalada, se avisa al activar. |
 | `vfp.trace.server` | `"off"` | Traza del protocolo LSP en el panel de salida (para diagnosticar problemas). |
 
-El núcleo también lee la clave `trace` de su sección de configuración (`"timing"` registra en el canal del servidor, con el prefijo `[timing]`, cuánto tardó cada request, cada recálculo de diagnósticos y el indexado). Esta extensión no la declara todavía, porque `vfp.trace` ya está ocupada por `vfp.trace.server`; la usa el Asistente VFP Zoo como `zoo.trace`.
+El núcleo también lee la clave `trace` de su sección de configuración (`"timing"` registra en el canal del servidor, con el prefijo `[timing]`, cuánto tardó cada request, cada recálculo de diagnósticos y el indexado). Esta extensión no la declara todavía, porque `vfp.trace` ya está ocupada por `vfp.trace.server`; la declara la extensión que lo especializa, bajo su propia sección de configuración.
 
 Comando: **Asistente VFP: Reindexar workspace**.
 
@@ -63,9 +64,10 @@ Los `.prg` se leen siempre como **Windows-1252**. El índice se guarda en una ca
 
 ## Convivencia
 
-- **zoo-tool-kit:** las dos registran el lenguaje `foxpro`. Si se ve el Outline duplicado, apagar `vfp.features.documentSymbols`.
-- **vsc-f12-vfp:** queda obsoleta (choca con F12). La extensión avisa si está instalada.
-- **Asistente-vfp-zoo:** incluye todo lo de esta. No instalar las dos a la vez.
+- Otra extensión que registre el lenguaje `foxpro` puede duplicar el Outline: apagar `vfp.features.documentSymbols`.
+- Una extensión que tome F12 choca con Go to Definition.
+- Una extensión construida sobre este núcleo ya incluye todo lo de esta: no conviene instalar las dos a la vez.
+- Para que se avise al activar, declarar los ids de esas extensiones en `vfp.conflictingExtensions`.
 
 ## Desarrollo
 
@@ -80,12 +82,12 @@ npm run package      # genera el .vsix
 F5 abre un *Extension Development Host*. Medición sobre un repo real:
 
 ```bash
-VFP_BENCH_ROOT=c:/LinceV3/Organic.Drawing npx vitest run test/bench.test.ts
+VFP_BENCH_ROOT=c:/ruta/a/un/sistema/vfp npx vitest run test/bench.test.ts
 ```
 
 ### Estructura
 
-- `src/core/`: núcleo reutilizable (sin dependencia de `vscode`). Lo importa Asistente-vfp-zoo.
+- `src/core/`: núcleo reutilizable (sin dependencia de `vscode`). Lo importan las extensiones que lo especializan.
   - `text/`: lectura 1252, scanner de strings/comentarios, líneas lógicas (`;`).
   - `parser/`: parser PRG tolerante, parser `NOTE`, Markdown.
   - `index/`: índice de símbolos por capas, escaneo y cache.

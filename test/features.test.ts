@@ -18,7 +18,7 @@ import { ARG_TYPE_MISMATCH, argumentTypeDiagnostics, typeGroup } from '../src/co
 import type { HostApi } from '../src/core/plugin';
 import { FIXTURES, posOf } from './helpers';
 
-const WS: LayerInfo = { id: 'ws', label: 'drawing', priority: 0, role: 'source' };
+const WS: LayerInfo = { id: 'ws', label: 'base', priority: 0, role: 'source' };
 const MISC: LayerInfo = { id: 'misc', label: 'misc', priority: 1, role: 'source' };
 const DOWN = (n: string, i: number): LayerInfo => ({ id: n, label: `${n} (consumidor)`, priority: 1000 + i, role: 'downstream' });
 
@@ -42,11 +42,11 @@ function load(dir: string, layer: LayerInfo): void {
 }
 
 beforeAll(() => {
-  load('drawing', WS);
+  load('base', WS);
   load('misc', MISC);
-  load('feline', DOWN('feline', 0));
-  load('dragonfish', DOWN('dragonfish', 1));
-  load('zl', DOWN('zl', 2));
+  load('productoA', DOWN('productoA', 0));
+  load('productoB', DOWN('productoB', 1));
+  load('productoC', DOWN('productoC', 2));
 });
 
 function ctxAt(rel: string, needle: string, occurrence = 1, delta = 0, override?: string) {
@@ -59,7 +59,7 @@ function ctxAt(rel: string, needle: string, occurrence = 1, delta = 0, override?
 
 describe('hover', () => {
   it('ObtenerLista muestra categoría, parámetros y retorno', () => {
-    const ctx = ctxAt('drawing/ComboListaDinamica.prg', 'function ObtenerLista', 1, 'function '.length + 2);
+    const ctx = ctxAt('base/ComboListaDinamica.prg', 'function ObtenerLista', 1, 'function '.length + 2);
     const md = hoverMarkdown(index, resolver.resolveAt(ctx))!;
     expect(md).toContain('**`Generacion`**');
     expect(md).toContain('`tcEntidad` — Entidad del combo');
@@ -68,10 +68,10 @@ describe('hover', () => {
   });
 
   it('clase con jerarquía y subclases de consumidores', () => {
-    const ctx = ctxAt('drawing/ColaboradorListaDinamica.prg', 'define class ColaboradorListaDinamica', 1, 'define class '.length + 1);
+    const ctx = ctxAt('base/ColaboradorListaDinamica.prg', 'define class ColaboradorListaDinamica', 1, 'define class '.length + 1);
     const md = hoverMarkdown(index, resolver.resolveAt(ctx))!;
-    expect(md).toContain('ColaboradorListaDinamica → ZooSession');
-    expect(md).toContain('Felino_ColaboradorListaDinamica');
+    expect(md).toContain('ColaboradorListaDinamica → AppSession');
+    expect(md).toContain('ProductoA_ColaboradorListaDinamica');
   });
 
   it('Obsoleto y Ejemplo', () => {
@@ -84,10 +84,10 @@ describe('hover', () => {
 
 describe('signature help', () => {
   it('this.ObtenerLista( resalta tcEntidad y luego tcAtributo', () => {
-    const base = texts.get('drawing/ComboListaDinamica.prg')!;
+    const base = texts.get('base/ComboListaDinamica.prg')!;
     const anchor = 'loColaborador = this.ObtenerColaborador()';
     const typed1 = base.replace(anchor, anchor + '\r\n\t\tthis.ObtenerLista( ');
-    const ctx1 = ctxAt('drawing/ComboListaDinamica.prg', 'this.ObtenerLista( ', 1, 'this.ObtenerLista( '.length, typed1);
+    const ctx1 = ctxAt('base/ComboListaDinamica.prg', 'this.ObtenerLista( ', 1, 'this.ObtenerLista( '.length, typed1);
     const sh1 = signatureHelp(index, resolver, ctx1)!;
     expect(sh1.signatures[0].label).toContain('ObtenerLista( tcEntidad as String, tcAtributo as String )');
     expect(sh1.activeParameter).toBe(0);
@@ -95,7 +95,7 @@ describe('signature help', () => {
     expect((p0.documentation as { value: string }).value).toContain('Entidad del combo');
 
     const typed2 = base.replace(anchor, anchor + '\r\n\t\tthis.ObtenerLista( "CLIENTE", ');
-    const ctx2 = ctxAt('drawing/ComboListaDinamica.prg', 'this.ObtenerLista( "CLIENTE", ', 1, 'this.ObtenerLista( "CLIENTE", '.length, typed2);
+    const ctx2 = ctxAt('base/ComboListaDinamica.prg', 'this.ObtenerLista( "CLIENTE", ', 1, 'this.ObtenerLista( "CLIENTE", '.length, typed2);
     expect(signatureHelp(index, resolver, ctx2)!.activeParameter).toBe(1);
   });
 
@@ -178,52 +178,52 @@ describe('H5: tipo de argumento frente al AS del parámetro', () => {
 
 describe('definition / implementation', () => {
   it('F12 sobre la clase en "as X of X.prg" va a la línea 1 del archivo', () => {
-    const ctx = ctxAt('drawing/ComboListaDinamica.prg', 'toColaborador as ColaboradorListaDinamica', 1, 'toColaborador as '.length + 3);
+    const ctx = ctxAt('base/ComboListaDinamica.prg', 'toColaborador as ColaboradorListaDinamica', 1, 'toColaborador as '.length + 3);
     const locs = definitionWithLocals(resolver.resolveAt(ctx), ctx);
     expect(locs).toHaveLength(1);
-    expect(locs[0].uri).toContain('drawing/ColaboradorListaDinamica.prg');
+    expect(locs[0].uri).toContain('base/ColaboradorListaDinamica.prg');
     expect(locs[0].range.start.line).toBe(0);
   });
 
   it('F12 sobre "of X.prg" abre el archivo', () => {
-    const ctx = ctxAt('drawing/ComboListaDinamica.prg', 'of ColaboradorListaDinamica.prg', 1, 'of '.length + 2);
+    const ctx = ctxAt('base/ComboListaDinamica.prg', 'of ColaboradorListaDinamica.prg', 1, 'of '.length + 2);
     const locs = definitionWithLocals(resolver.resolveAt(ctx), ctx);
     expect(locs[0].uri).toContain('ColaboradorListaDinamica.prg');
   });
 
   it('F12 sobre this.Metodo y variables locales', () => {
-    const ctx = ctxAt('drawing/ComboListaDinamica.prg', 'this.ObtenerColaborador()', 1, 'this.'.length + 2);
+    const ctx = ctxAt('base/ComboListaDinamica.prg', 'this.ObtenerColaborador()', 1, 'this.'.length + 2);
     const t = resolver.resolveAt(ctx)!;
     expect(t.kind).toBe('member');
     expect(t.heuristic).toBeFalsy();
     expect(t.members![0].decl.name).toBe('ObtenerColaborador');
-    const v = ctxAt('drawing/ComboListaDinamica.prg', 'loColaborador = this', 1, 2);
+    const v = ctxAt('base/ComboListaDinamica.prg', 'loColaborador = this', 1, 2);
     expect(resolver.resolveAt(v)!.kind).toBe('variable');
   });
 
   it('miembro de una variable con tipo (local AS)', () => {
-    const ctx = ctxAt('drawing/ComboListaDinamica.prg', 'loColaborador.ObtenerColeccion', 1, 'loColaborador.'.length + 2);
+    const ctx = ctxAt('base/ComboListaDinamica.prg', 'loColaborador.ObtenerColeccion', 1, 'loColaborador.'.length + 2);
     const t = resolver.resolveAt(ctx)!;
     expect(t.heuristic).toBeFalsy();
     expect(t.members![0].owner!.decl.name).toBe('ColaboradorListaDinamica');
   });
 
   it('Ctrl+F12 sobre ObtenerConcepto lista los 3 overrides', () => {
-    const ctx = ctxAt('drawing/ColaboradorListaDinamica.prg', 'protected function ObtenerConcepto', 1, 'protected function '.length + 2);
+    const ctx = ctxAt('base/ColaboradorListaDinamica.prg', 'protected function ObtenerConcepto', 1, 'protected function '.length + 2);
     const locs = implementationLocations(index, resolver.resolveAt(ctx));
     expect(locs).toHaveLength(3);
   });
 
   it('dodefault salta al método del padre', () => {
-    const ctx = ctxAt('dragonfish/ColorYTalle_ColaboradorListaDinamica.prg', 'dodefault', 1, 2);
+    const ctx = ctxAt('productoB/ProductoB_ColaboradorListaDinamica.prg', 'dodefault', 1, 2);
     const t = resolver.resolveAt(ctx)!;
-    expect(t.members![0].owner!.decl.name).toBe('Felino_ColaboradorListaDinamica');
+    expect(t.members![0].owner!.decl.name).toBe('ProductoA_ColaboradorListaDinamica');
   });
 });
 
 describe('type definition y exclusión heurística', () => {
   const typeDef = (needle: string, delta: number) => {
-    const ctx = ctxAt('drawing/ComboListaDinamica.prg', needle, 1, delta);
+    const ctx = ctxAt('base/ComboListaDinamica.prg', needle, 1, delta);
     return typeDefinitionLocations(index, resolver.typeAt(ctx), ctx).map((l) => path.basename(l.uri));
   };
 
@@ -234,12 +234,12 @@ describe('type definition y exclusión heurística', () => {
   });
 
   it('excludeHeuristic de un plugin filtra la búsqueda por nombre, salvo que no quede nada', () => {
-    const ctx = ctxAt('drawing/ComboListaDinamica.prg', 'loColaborador.ObtenerColeccion', 1, 2);
+    const ctx = ctxAt('base/ComboListaDinamica.prg', 'loColaborador.ObtenerColeccion', 1, 2);
     const all = resolver.fallbackByName('ObtenerConcepto', ctx);
-    expect(all.some((m) => m.decl.uri.includes('/feline/'))).toBe(true);
-    const sinFeline = new Resolver(index, () => [{ id: 'x', excludeHeuristic: (uri: string) => uri.includes('/feline/') }], () => ({}) as HostApi);
-    const filtered = sinFeline.fallbackByName('ObtenerConcepto', ctx);
-    expect(filtered.length).toBe(all.length - all.filter((m) => m.decl.uri.includes('/feline/')).length);
+    expect(all.some((m) => m.decl.uri.includes('/productoA/'))).toBe(true);
+    const sinProductoA = new Resolver(index, () => [{ id: 'x', excludeHeuristic: (uri: string) => uri.includes('/productoA/') }], () => ({}) as HostApi);
+    const filtered = sinProductoA.fallbackByName('ObtenerConcepto', ctx);
+    expect(filtered.length).toBe(all.length - all.filter((m) => m.decl.uri.includes('/productoA/')).length);
     const todo = new Resolver(index, () => [{ id: 'x', excludeHeuristic: () => true }], () => ({}) as HostApi);
     expect(todo.fallbackByName('ObtenerConcepto', ctx)).toHaveLength(all.length);
   });
@@ -261,7 +261,7 @@ describe('diagnósticos y outline', () => {
   });
 
   it('outline jerárquico', () => {
-    const text = texts.get('drawing/ComboListaDinamica.prg')!;
+    const text = texts.get('base/ComboListaDinamica.prg')!;
     const syms = documentSymbols(parsePrg(text, 'file:///x.prg'));
     const combo = syms.find((s) => s.name === 'ComboListaDinamica')!;
     expect(combo.children!.map((c) => c.name)).toContain('ObtenerLista');
@@ -333,7 +333,7 @@ describe('P1.2: document links (E2.2)', () => {
   it('#include resuelve primero al lado del archivo', () => {
     const [l] = enLinea(links(), '#INCLUDE build.h');
     expect(l.text).toBe('build.h');
-    // Hay otro build.h en `drawing`, con capa más prioritaria: gana el de al lado igual.
+    // Hay otro build.h en `base`, con capa más prioritaria: gana el de al lado igual.
     expect(l.target.endsWith('misc/build.h')).toBe(true);
   });
 
@@ -341,7 +341,7 @@ describe('P1.2: document links (E2.2)', () => {
     const [l] = enLinea(links(), '#INCLUDE "erroresFTP.h"');
     // El link va sobre el nombre, sin las comillas.
     expect(l.text).toBe('erroresFTP.h');
-    expect(l.target.endsWith('feline/erroresftp.h')).toBe(true);
+    expect(l.target.endsWith('productoa/erroresftp.h')).toBe(true);
     expect(l.tooltip).toContain('2 archivos');
   });
 
@@ -354,7 +354,7 @@ describe('P1.2: document links (E2.2)', () => {
   it('SET PROCEDURE TO a, b ADDITIVE da un link por archivo y ninguno por ADDITIVE', () => {
     const ls = enLinea(links(), 'SET PROCEDURE TO ComboListaDinamica, Firmas ADDITIVE');
     expect(ls.map((l) => l.text)).toEqual(['ComboListaDinamica', 'Firmas']);
-    expect(ls[0].target.endsWith('drawing/combolistadinamica.prg')).toBe(true);
+    expect(ls[0].target.endsWith('base/combolistadinamica.prg')).toBe(true);
     expect(ls[1].target.endsWith('misc/firmas.prg')).toBe(true);
   });
 
@@ -373,7 +373,7 @@ describe('P1.2: document links (E2.2)', () => {
     const local = enLinea(all, 'local loCombo as');
     expect(clase.map((l) => l.text)).toEqual(['ComboListaDinamica.prg']);
     expect(local.map((l) => l.text)).toEqual(['ComboListaDinamica.prg']);
-    expect(local[0].target.endsWith('drawing/combolistadinamica.prg')).toBe(true);
+    expect(local[0].target.endsWith('base/combolistadinamica.prg')).toBe(true);
   });
 
   it('DO archivo sí, DO CASE y DO WHILE no', () => {

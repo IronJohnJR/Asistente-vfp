@@ -29,7 +29,7 @@ define class ComboListaDinamica as ComboServicio of ComboServicio.prg
 			Retorna: ColaboradorListaDinamica - el inyectado o, si no hay, el creado por el combo.
 	protected function ObtenerColaborador() as ColaboradorListaDinamica of ColaboradorListaDinamica.prg
 		if vartype( this.oColaborador ) # "O"
-			this.oColaborador = _Screen.zoo.CrearObjetoPorProducto( "ColaboradorListaDinamica", "ColaboradorListaDinamica.prg" )
+			this.oColaborador = _Screen.app.CrearObjetoPorProducto( "ColaboradorListaDinamica", "ColaboradorListaDinamica.prg" )
 			this.lColaboradorPropio = .t.
 		endif
 		return this.oColaborador
@@ -53,7 +53,7 @@ define class ComboListaDinamica as ComboServicio of ComboServicio.prg
 			Retorna: String - etiqueta,valor,... sin coma final; "" si la clave no tiene definicion.
 	function ObtenerLista( tcEntidad as String, tcAtributo as String ) as String
 		local lcRetorno as String, loColaborador as ColaboradorListaDinamica of ColaboradorListaDinamica.prg, ;
-			loColeccion as zoocoleccion OF zoocoleccion.prg, loItem as ItemOpcionListaDinamica of ColaboradorListaDinamica.prg
+			loColeccion as appcoleccion OF appcoleccion.prg, loItem as ItemOpcionListaDinamica of ColaboradorListaDinamica.prg
 
 		loColaborador = this.ObtenerColaborador()
 		loColeccion = loColaborador.ObtenerColeccion( tcEntidad, tcAtributo, this.lEstoyEnUnListado )
@@ -73,7 +73,7 @@ define class ComboListaDinamica as ComboServicio of ComboServicio.prg
 			con ObtenerLista() en runtime (ver DespuesDeSerializar). ;
 			xValorDefault toma el valor del item marcado con lDefault o, si no hay ninguno, el del primero.
 	function ObtenerDatos() as Void
-		local loColeccion as zoocoleccion OF zoocoleccion.prg, loItem as ItemOpcionListaDinamica of ColaboradorListaDinamica.prg, ;
+		local loColeccion as appcoleccion OF appcoleccion.prg, loItem as ItemOpcionListaDinamica of ColaboradorListaDinamica.prg, ;
 			lcCursor as String, lnArea as Integer, llHayDefault as Boolean, loError as Exception
 
 		this.cValores = ""
@@ -107,7 +107,7 @@ define class ComboListaDinamica as ComboServicio of ComboServicio.prg
 	endfunc
 
 	*-----------------------------------------------------------------------------------------
-	protected function ObtenerColeccion() as zoocoleccion OF zoocoleccion.prg
+	protected function ObtenerColeccion() as appcoleccion OF appcoleccion.prg
 		local loColaborador as ColaboradorListaDinamica of ColaboradorListaDinamica.prg
 
 		loColaborador = this.ObtenerColaborador()
@@ -115,7 +115,7 @@ define class ComboListaDinamica as ComboServicio of ComboServicio.prg
 	endfunc
 
 	*-----------------------------------------------------------------------------------------
-	protected function CrearCursorDesdeColeccion( tcCursor as String, toColeccion as zoocoleccion OF zoocoleccion.prg ) as Integer
+	protected function CrearCursorDesdeColeccion( tcCursor as String, toColeccion as appcoleccion OF appcoleccion.prg ) as Integer
 		local lnI as Integer, loItem as ItemOpcionListaDinamica of ColaboradorListaDinamica.prg
 
 		&& El cursor referencia al item (nItem) para no alterar el tipo ni el ancho del valor de retorno.
@@ -151,7 +151,7 @@ define class ComboListaDinamica as ComboServicio of ComboServicio.prg
 
 	*-----------------------------------------------------------------------------------------
 	NOTE	[Generacion] Devuelve las lineas que el generador agrega al formulario para este combo. ;
-			Reemplaza el .CompletarCombo() que emite zooComboBox. Las arma el colaborador del producto ;
+			Reemplaza el .CompletarCombo() que emite appComboBox. Las arma el colaborador del producto ;
 			con ObtenerPropiedadesSerializadas: la carga de opciones con ObtenerLista() y las ;
 			propiedades propias de cada producto (Sorted, IncrementalSearch, etc.). ;
 			Retorna: String - una sentencia por linea, con 8 tabs al principio y separadas por CRLF.

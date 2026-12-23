@@ -124,7 +124,7 @@ describe('P1.0: handlers del núcleo', () => {
 
   it('con "timing" cada request del núcleo deja una línea; con "off" ninguna', async () => {
     const { connection, handlers, log } = fakeConnection();
-    const host = new LspHost(connection, { configSection: 'zoo' });
+    const host = new LspHost(connection, { configSection: 'app' });
     host.start();
 
     await handlers.get('onHover')!(params);
@@ -144,7 +144,7 @@ describe('P1.0: handlers del núcleo', () => {
 
   it('el envoltorio no cambia la respuesta del handler', async () => {
     const { connection, handlers } = fakeConnection();
-    const host = new LspHost(connection, { configSection: 'zoo' });
+    const host = new LspHost(connection, { configSection: 'app' });
     host.start();
     host.tracer.setMode('timing');
     expect(await handlers.get('onHover')!(params)).toBeNull();
@@ -156,7 +156,7 @@ describe('H7: la barra de progreso no bloquea el indexado', () => {
   it('indexa sin esperar a que el cliente cree la barra', async () => {
     // El cliente nunca contesta: antes el indexado se quedaba esperando acá.
     const { connection } = fakeConnection({ bar: { calls: [] }, never: true });
-    const host = new LspHost(connection, { configSection: 'zoo' });
+    const host = new LspHost(connection, { configSection: 'app' });
     const corrio = await Promise.race([
       host.reindex().then(() => 'indexó'),
       new Promise((r) => setTimeout(() => r('se colgó'), 3000)),
@@ -167,7 +167,7 @@ describe('H7: la barra de progreso no bloquea el indexado', () => {
   it('no muestra la barra cuando el trabajo termina rápido, pero cierra el token', async () => {
     const bar: FakeBar = { calls: [] };
     const { connection } = fakeConnection({ bar });
-    const host = new LspHost(connection, { configSection: 'zoo' });
+    const host = new LspHost(connection, { configSection: 'app' });
     await host.reindex();
     // El token tarda un tick en resolver; `done` se encola detrás.
     await new Promise((r) => setTimeout(r, 50));
@@ -176,7 +176,7 @@ describe('H7: la barra de progreso no bloquea el indexado', () => {
 
   it('si el cliente falla, el indexado termina igual', async () => {
     const { connection } = fakeConnection();
-    const host = new LspHost(connection, { configSection: 'zoo' });
+    const host = new LspHost(connection, { configSection: 'app' });
     await expect(host.reindex()).resolves.toBeUndefined();
   });
 });
@@ -186,7 +186,7 @@ describe('H7: la barra sigue apareciendo cuando el trabajo es largo', () => {
     const bar: FakeBar = { calls: [] };
     const { connection } = fakeConnection({ bar });
     const host = new LspHost(connection, {
-      configSection: 'zoo',
+      configSection: 'app',
       plugins: [{ id: 'lento', afterIndex: () => new Promise((r) => setTimeout(r, 2700)) }],
     });
     await host.reindex();

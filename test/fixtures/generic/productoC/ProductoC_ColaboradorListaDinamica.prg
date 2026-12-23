@@ -1,7 +1,7 @@
-define class Felino_ColaboradorListaDinamica as ColaboradorListaDinamica of ColaboradorListaDinamica.prg
+define class ProductoC_ColaboradorListaDinamica as ProductoA_ColaboradorListaDinamica of ProductoA_ColaboradorListaDinamica.prg
 
 	#if .f.
-		local this as Felino_ColaboradorListaDinamica of Felino_ColaboradorListaDinamica.prg
+		local this as ProductoC_ColaboradorListaDinamica of ProductoC_ColaboradorListaDinamica.prg
 	#endif
 
 	*-----------------------------------------------------------------------------------------

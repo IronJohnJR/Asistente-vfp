@@ -310,7 +310,7 @@ export class Resolver {
 
   /**
    * Tipo de una variable bajo el cursor (declarado `as Clase` o inferido por los plugins,
-   * p.ej. `loX = _screen.zoo.CrearObjeto("X")`) y las clases indexadas que le corresponden.
+   * p.ej. `loX = _screen.app.CrearObjeto("X")`) y las clases indexadas que le corresponden.
    */
   private variableTarget(word: string, ctx: CursorContext): Pick<ResolvedTarget, 'classes' | 'multi' | 'receiverType'> | undefined {
     const type = this.resolveChainType([word], ctx);
@@ -500,7 +500,7 @@ export class Resolver {
 
   /**
    * Go to Type Definition: tipo de la expresión que termina en la palabra bajo el cursor
-   * (`this.oX`, `loX`, `goServicios.Mensajes`, `goMensajes`, `_screen.zoo.app`, `this`, …).
+   * (`this.oX`, `loX`, `goServicios.Mensajes`, `goMensajes`, `_screen.app.sesion`, `this`, …).
    * Solo tipos deducidos: nunca cae en la búsqueda heurística por nombre.
    */
   typeAt(ctx: CursorContext): TypeResult | undefined {

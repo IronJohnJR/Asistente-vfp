@@ -4,18 +4,22 @@ import { LanguageClient, LanguageClientOptions, ServerOptions, TransportKind } f
 
 let client: LanguageClient | undefined;
 
-const CONFLICTING_EXTENSIONS: { id: string; message: string }[] = [
-  {
-    id: 'zoo-logic.vsc-f12-vfp',
-    message:
-      'Asistente VFP: la extensión "vsc-f12-vfp" está instalada y toma la tecla F12. Conviene desinstalarla: Asistente VFP ya provee Go to Definition.',
-  },
-  {
-    id: 'local.asistente-vfp-zoo',
-    message:
-      'Asistente VFP: también está instalada "Asistente VFP Zoo", que ya incluye todo lo de esta extensión. Desactivá una de las dos para no ver resultados duplicados.',
-  },
-];
+/**
+ * Avisa si hay otra extensión instalada que compita con esta (que registre el lenguaje `foxpro`,
+ * tome F12 o duplique el Outline). Los ids los declara el usuario en `vfp.conflictingExtensions`:
+ * el núcleo no conoce ninguna de antemano.
+ */
+function warnConflictingExtensions(): void {
+  const ids = vscode.workspace.getConfiguration('vfp').get<string[]>('conflictingExtensions') ?? [];
+  for (const id of ids) {
+    const ext = vscode.extensions.getExtension(id);
+    if (!ext) continue;
+    const nombre = (ext.packageJSON?.displayName as string) || id;
+    void vscode.window.showWarningMessage(
+      `Asistente VFP: también está instalada "${nombre}", que puede duplicar resultados o tomar F12. Conviene desactivar una de las dos.`,
+    );
+  }
+}
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const serverModule = context.asAbsolutePath(path.join('dist', 'server.js'));
@@ -47,9 +51,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
   );
 
-  for (const c of CONFLICTING_EXTENSIONS) {
-    if (vscode.extensions.getExtension(c.id)) void vscode.window.showWarningMessage(c.message);
-  }
+  warnConflictingExtensions();
 
   await client.start();
 }

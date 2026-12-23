@@ -32,7 +32,7 @@ describe('scanner', () => {
 
 describe('prgParser', () => {
   it('parsea ComboListaDinamica con NOTE completos', () => {
-    const { parsed } = parseFixture('drawing/ComboListaDinamica.prg');
+    const { parsed } = parseFixture('base/ComboListaDinamica.prg');
     const cls = parsed.classes.find((c) => c.name === 'ComboListaDinamica')!;
     expect(cls).toBeDefined();
     const m = cls.members.find((mm) => mm.name === 'ObtenerLista')!;
@@ -50,10 +50,10 @@ describe('prgParser', () => {
   });
 
   it('class header: thisType y comentario de respaldo', () => {
-    const { parsed } = parseFixture('drawing/ColaboradorListaDinamica.prg');
+    const { parsed } = parseFixture('base/ColaboradorListaDinamica.prg');
     const cls = parsed.classes.find((c) => c.name === 'ColaboradorListaDinamica')!;
-    expect(cls.parent).toBe('ZooSession');
-    expect(cls.parentLib).toBe('ZooSession.prg');
+    expect(cls.parent).toBe('AppSession');
+    expect(cls.parentLib).toBe('AppSession.prg');
     expect(cls.thisType).toBe('ColaboradorListaDinamica');
     expect(cls.doc?.source).toBe('comment');
     expect(cls.doc?.summary).toContain('Catalogo de opciones');
@@ -105,7 +105,7 @@ describe('prgParser', () => {
   });
 
   it('modo encabezados', () => {
-    const { text, uri } = parseFixture('drawing/ColaboradorListaDinamica.prg');
+    const { text, uri } = parseFixture('base/ColaboradorListaDinamica.prg');
     const parsed = parsePrg(text, uri, { headersOnly: true });
     const cls = parsed.classes.find((c) => c.name === 'ColaboradorListaDinamica')!;
     expect(cls.members.filter((m) => m.kind === 'method').map((m) => m.name)).toContain('ObtenerConcepto');

@@ -4,7 +4,7 @@
   "description": "Navegación semántica, ayuda contextual y docstrings NOTE para Visual FoxPro (.prg).",
   "version": "0.1.0",
   "publisher": "local",
-  "license": "MIT",
+  "license": "MPL-2.0",
   "engines": {
     "vscode": "^1.88.0"
   },

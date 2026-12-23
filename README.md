@@ -96,3 +96,15 @@ VFP_BENCH_ROOT=c:/ruta/a/un/sistema/vfp npx vitest run test/bench.test.ts
   - `lspHost.ts`: conecta todo al protocolo LSP.
 - `src/server/server.ts`: servidor genérico (núcleo sin plugins).
 - `src/client/extension.ts`: cliente VS Code.
+
+## Autoría y licencia
+
+Diseñado y desarrollado por **Juan Rossano** ([IronJohnJR](https://github.com/IronJohnJR)), desde noviembre de 2026.
+Incluye la convención de docstrings `NOTE` para Visual FoxPro, propuesta en este proyecto.
+
+Copyright (c) 2026 Juan Rossano. Publicado bajo [Mozilla Public License 2.0](LICENSE): se puede usar e
+integrar en software propietario, y las modificaciones a los archivos de este proyecto se publican bajo la
+misma licencia, conservando la autoría.
+
+Como titular único, el autor licencia además este núcleo bajo otros términos para las extensiones que lo
+especializan. Por eso las contribuciones de terceros solo se aceptan con cesión expresa de derechos.

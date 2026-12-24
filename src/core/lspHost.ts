@@ -28,6 +28,9 @@ import {
   workspaceSymbols,
 } from './features/navigation';
 import { documentLinks } from './features/documentLinks';
+import { findReferences } from './features/references';
+import { documentHighlights } from './features/documentHighlight';
+import { incomingCalls, outgoingCalls, prepareCallHierarchy } from './features/callHierarchy';
 import { removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
 import { argumentTypeDiagnostics } from './features/argumentTypes';
 import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
@@ -47,6 +50,8 @@ export interface CoreSettings {
   argumentTypes: boolean;
   /** Colorear por significado encima de la gramática TextMate. */
   semanticTokens: boolean;
+  /** Incluir en Find References los usos de receptor desconocido, al final de la lista. */
+  referencesIncludeHeuristic: boolean;
   /** Traza de tiempos en el canal de log del servidor. */
   trace: TraceMode;
 }
@@ -110,6 +115,7 @@ function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSetting
     documentSymbols: get('features.documentSymbols', true),
     argumentTypes: get('diagnostics.argumentTypes', true),
     semanticTokens: get('semanticTokens.enabled', true),
+    referencesIncludeHeuristic: get('references.includeHeuristic', true),
     trace: readTraceMode(get('trace', 'off')),
   };
 }
@@ -156,6 +162,7 @@ export class LspHost {
       connection,
       index: this.index,
       resolver: this.resolver,
+      plugins: () => this.plugins,
       settings: () => this.rawSettings,
       workspaceRoots: () => this.workspaceFolders,
       getText: (uri) => this.getText(uri),
@@ -201,6 +208,9 @@ export class LspHost {
       signatureHelpProvider: { triggerCharacters: ['(', ','], retriggerCharacters: [')'] },
       codeActionProvider: { codeActionKinds: ['quickfix'] },
       documentLinkProvider: {},
+      referencesProvider: true,
+      documentHighlightProvider: true,
+      callHierarchyProvider: true,
     };
     // Siempre se anuncia: al inicializar todavía no llegó la configuración del cliente. Si está
     // apagada, los handlers devuelven vacío (igual que `documentSymbols`).
@@ -335,6 +345,30 @@ export class LspHost {
         return ctx ? documentLinks(ctx, this.index) : [];
       }),
     );
+    c.onReferences(
+      t('references', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return [];
+        const target = this.resolver.resolveAt(ctx);
+        if (!target) return [];
+        const r = await findReferences(target, this.api, p.context.includeDeclaration, { includeHeuristic: this.settings.referencesIncludeHeuristic });
+        return [...r.exact, ...r.heuristic];
+      }),
+    );
+    c.onDocumentHighlight(
+      t('documentHighlight', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        return ctx ? documentHighlights(ctx, this.api) : [];
+      }),
+    );
+    c.languages.callHierarchy.onPrepare(
+      t('callHierarchy/prepare', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        return ctx ? prepareCallHierarchy(ctx, this.api) : [];
+      }),
+    );
+    c.languages.callHierarchy.onIncomingCalls(t('callHierarchy/incoming', (p) => incomingCalls(p.item, this.api)));
+    c.languages.callHierarchy.onOutgoingCalls(t('callHierarchy/outgoing', (p) => outgoingCalls(p.item, this.api)));
     // Semantic tokens (E2.3). `/range` es lo que pide el editor para lo visible: es el camino caliente.
     c.languages.semanticTokens.on(
       t('semanticTokens/full', async (p) => {

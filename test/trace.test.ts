@@ -141,8 +141,20 @@ describe('P1.0: handlers del núcleo', () => {
     await handlers.get('onDocumentSymbol')!(params);
     await handlers.get('onSignatureHelp')!(params);
     await handlers.get('typeHierarchy.onPrepare')!(params);
+    await handlers.get('onReferences')!({ ...params, context: { includeDeclaration: true } });
+    await handlers.get('onDocumentHighlight')!(params);
+    await handlers.get('callHierarchy.onPrepare')!(params);
     const timing = log.filter((l) => l.startsWith('[timing]'));
-    expect(timing.map((l) => l.split(' ')[1])).toEqual(['hover', 'definition', 'documentSymbol', 'signatureHelp', 'typeHierarchy/prepare']);
+    expect(timing.map((l) => l.split(' ')[1])).toEqual([
+      'hover',
+      'definition',
+      'documentSymbol',
+      'signatureHelp',
+      'typeHierarchy/prepare',
+      'references',
+      'documentHighlight',
+      'callHierarchy/prepare',
+    ]);
     for (const l of timing) expect(l).toMatch(/ \d+(\.\d+)? ms mensajes\.prg$/);
   });
 

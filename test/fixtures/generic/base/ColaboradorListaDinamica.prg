@@ -5,7 +5,7 @@ define class ColaboradorListaDinamica as AppSession of AppSession.prg
 	#endif
 
 	&& Catalogo de opciones de los combos del dominio COMBOLISTADINAMICA.
-	&& Cada producto lo extiende ( <Proyecto>_ColaboradorListaDinamica, via CrearObjetoPorProducto ) implementando
+	&& Cada producto lo extiende ( <Proyecto>_ColaboradorListaDinamica, via CrearPorProducto ) implementando
 	&& ObtenerConcepto y ObtenerColeccionConcepto, y cayendo con dodefault() a su padre en el otherwise.
 	&& Varias claves Entidad.Atributo pueden compartir un mismo concepto, y por lo tanto una misma coleccion.
 	&& La base define las claves de las entidades del ADN de la base (presentes en todos los productos).

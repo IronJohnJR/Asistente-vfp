@@ -22,7 +22,7 @@ export interface TypeResult {
   /** Clases candidatas, la preferida primero. */
   classNames: string[];
   heuristic?: boolean;
-  /** Explicación para el hover (por ejemplo "goServicios.Mensajes → Mensajes"). */
+  /** Explicación para el hover (por ejemplo "goGlobal.Mensajes → Mensajes"). */
   note?: string;
 }
 

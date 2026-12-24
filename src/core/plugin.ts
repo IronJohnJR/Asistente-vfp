@@ -98,7 +98,7 @@ export interface VfpPlugin {
   typeResolvers?: TypeResolver[];
   /**
    * Tipo del lado derecho de una asignación que el núcleo no sabe resolver: las fábricas del
-   * framework (`loX = InstanciarEntidad(Cliente)`). El núcleo ya resuelve `createobject()`,
+   * framework (`loX = CrearPieza("Motor")`). El núcleo ya resuelve `createobject()`,
    * `newobject()` y los encadenamientos (`this.CrearAlgo()`).
    */
   assignedFrom?(rhs: string, ctx: CursorContext, api: HostApi): TypeResult | undefined;

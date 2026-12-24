@@ -292,12 +292,12 @@ describe('H5: tipo de argumento frente al AS del parámetro', () => {
     // Y lo que llega al editor es Information.
     expect(all.map((d) => toLspDiagnostic(d).severity)).toEqual(all.map(() => DiagnosticSeverity.Information));
     const mal = at(lineOf('this.Recibir( 12,'));
-    expect(mal.map((d) => d.message.split(' (')[0])).toEqual([
-      'Tipo incorrecto: se esperaba String y se recibió Numeric',
-      'Tipo incorrecto: se esperaba Integer y se recibió Character',
-      'Tipo incorrecto: se esperaba Date y se recibió Character',
-      'Tipo incorrecto: se esperaba Logical y se recibió Numeric',
-      'Tipo incorrecto: se esperaba Custom y se recibió Character',
+    expect(mal.map((d) => d.message)).toEqual([
+      'Tipo incorrecto: el parámetro tcTexto de TiposArgumento.Recibir se declaró String y recibe Numeric.',
+      'Tipo incorrecto: el parámetro tnNumero de TiposArgumento.Recibir se declaró Integer y recibe Character.',
+      'Tipo incorrecto: el parámetro tdFecha de TiposArgumento.Recibir se declaró Date y recibe Character.',
+      'Tipo incorrecto: el parámetro tlFlag de TiposArgumento.Recibir se declaró Logical y recibe Numeric.',
+      'Tipo incorrecto: el parámetro toObj de TiposArgumento.Recibir se declaró Custom y recibe Character.',
     ]);
     // El rango es el del argumento.
     const text = texts.get(rel)!;
@@ -315,16 +315,21 @@ describe('H5: tipo de argumento frente al AS del parámetro', () => {
   });
 
   it('variables con AS del método', () => {
-    expect(at(lineOf('this.Recibir( lnCant')).map((d) => d.message.split(' (')[0])).toEqual([
-      'Tipo incorrecto: se esperaba String y se recibió Integer',
-      'Tipo incorrecto: se esperaba Integer y se recibió Character',
-      'Tipo incorrecto: se esperaba Custom y se recibió Integer',
+    expect(at(lineOf('this.Recibir( lnCant')).map((d) => d.message)).toEqual([
+      'Tipo incorrecto: el parámetro tcTexto de TiposArgumento.Recibir se declaró String y recibe Integer.',
+      'Tipo incorrecto: el parámetro tnNumero de TiposArgumento.Recibir se declaró Integer y recibe Character.',
+      'Tipo incorrecto: el parámetro toObj de TiposArgumento.Recibir se declaró Custom y recibe Integer.',
     ]);
   });
 
   it('llamadas que siguen con ; y funciones sueltas', () => {
-    expect(at(lineOf('\t\t\t.T. )')).map((d) => d.message.split(' (')[0])).toEqual(['Tipo incorrecto: se esperaba Integer y se recibió Logical']);
-    expect(at(lineOf('Suelta( "x" )')).map((d) => d.message.split(' (')[0])).toEqual(['Tipo incorrecto: se esperaba Number y se recibió Character']);
+    expect(at(lineOf('\t\t\t.T. )')).map((d) => d.message)).toEqual([
+      'Tipo incorrecto: el parámetro tnNumero de TiposArgumento.Recibir se declaró Integer y recibe Logical.',
+    ]);
+    // Una función suelta no está en una clase: el símbolo va sin prefijo.
+    expect(at(lineOf('Suelta( "x" )')).map((d) => d.message)).toEqual([
+      'Tipo incorrecto: el parámetro tnValor de Suelta se declaró Number y recibe Character.',
+    ]);
   });
 
   it('typeGroup: familias de tipos', () => {

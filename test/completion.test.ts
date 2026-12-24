@@ -9,6 +9,7 @@ import { pathToUri } from '../src/core/uri';
 import { buildCursorContext, Resolver } from '../src/core/features/resolve';
 import {
   completion,
+  dodefaultArgsCompletion,
   identifierCompletion,
   memberCompletion,
   resolveCompletionItem,
@@ -368,6 +369,54 @@ describe('P2.1: overrides al escribir function', () => {
     } finally {
       plugins = [];
     }
+  });
+});
+
+describe('P2.2: argumentos de dodefault(', () => {
+  const HIJA = 'herencia/Hija.prg';
+  /** Escribe un método entero dentro de la clase Hija, con `|` en el cursor. */
+  const enHija = (metodo: string) => {
+    const conMarca = texts.get(HIJA)!.replace('\t&& AQUI', metodo);
+    const text = conMarca.replace('|', '');
+    const uri = pathToUri(path.join(FIXTURES, HIJA));
+    return buildCursorContext(uri, text, parsePrg(text, uri), posOf(conMarca, '|'), index, WS);
+  };
+  const arg = (metodo: string) => dodefaultArgsCompletion(enHija(metodo), api);
+  const ARMAR = '\tfunction Armar( tcA as String, tnB as Integer ) as Boolean\n\t\treturn dodefault( |)\n\tendfunc';
+
+  it('ofrece los parámetros de la hija recortados a los que recibe el padre', () => {
+    // Abuela.Armar( tcModo, tnVeces ) recibe dos.
+    expect(arg(ARMAR)?.label).toBe('tcA, tnB');
+    expect(arg('\tfunction Armar( tcA as String ) as Boolean\n\t\treturn dodefault( |)\n\tendfunc')?.label).toBe('tcA');
+    // Abuela.Preparar( tcModo ) recibe uno: los de más no se pasan, que en runtime es un error.
+    expect(arg('\tprotected function Preparar( tcA as String, tnB as Integer, tlC as Boolean ) as String\n\t\treturn dodefault( |)\n\tendfunc')?.label).toBe('tcA');
+  });
+
+  it('va primero en la lista y preseleccionado, con el método del padre en el detalle', () => {
+    const lista = completion(enHija(ARMAR), SIN_CATEGORIAS, api);
+    expect(lista.items[0].label).toBe('tcA, tnB');
+    expect(lista.items[0].preselect).toBe(true);
+    expect(lista.items[0].detail).toBe('argumentos para Abuela.Armar');
+    expect((lista.items[0].textEdit as { newText: string }).newText).toBe('tcA, tnB');
+    // El resto de la completion sigue estando.
+    expect(labels(lista.items)).toContain('tcA');
+  });
+
+  it('no se ofrece si la hija no recibe parámetros, si el padre no recibe ninguno o si el padre no lo define', () => {
+    expect(arg('\tfunction Armar() as Boolean\n\t\treturn dodefault( |)\n\tendfunc')).toBeUndefined();
+    // Abuela.Refrescar() no recibe nada.
+    expect(arg('\tfunction Refrescar( tcA as String ) as Void\n\t\tdodefault( |)\n\tendfunc')).toBeUndefined();
+    expect(arg('\tfunction Inventado( tcA as String ) as Void\n\t\tdodefault( |)\n\tendfunc')).toBeUndefined();
+  });
+
+  it('solo en el primer argumento, y nunca en un procedimiento suelto', () => {
+    expect(arg('\tfunction Armar( tcA as String, tnB as Integer ) as Boolean\n\t\treturn dodefault( tcA, |)\n\tendfunc')).toBeUndefined();
+    const rel = 'misc/Firmas.prg';
+    const conMarca = texts.get(rel)!.replace('return tcA + tcB + tcC', 'return dodefault( |)');
+    const text = conMarca.replace('|', '');
+    const uri = pathToUri(path.join(FIXTURES, rel));
+    const ctx = buildCursorContext(uri, text, parsePrg(text, uri), posOf(conMarca, '|'), index, WS);
+    expect(dodefaultArgsCompletion(ctx, api)).toBeUndefined();
   });
 });
 

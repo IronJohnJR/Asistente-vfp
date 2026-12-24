@@ -6,7 +6,7 @@ import { scanRoots } from '../src/core/index/workspaceScanner';
 import { buildCursorContext, Resolver } from '../src/core/features/resolve';
 import { semanticTokens } from '../src/core/features/semanticTokens';
 import { foldingRanges } from '../src/core/features/folding';
-import { templateCompletion } from '../src/core/features/completion';
+import { completion, templateCompletion } from '../src/core/features/completion';
 import { parsePrg } from '../src/core/parser/prgParser';
 import { readPrgSync } from '../src/core/text/encoding';
 import { pathToUri } from '../src/core/uri';
@@ -171,5 +171,58 @@ describe.skipIf(!root)('bench', () => {
     console.log(`peor caso: ${peor} ms (presupuesto al escribir: 100 ms)`);
     expect(peor).toBeLessThanOrEqual(100);
     expect(clases.length).toBeGreaterThan(0);
+  }, 600_000);
+
+  /**
+   * P2.2: la completion de argumentos de `dodefault(` se evalúa en cada pedido de completion, así que
+   * lo que hay que medir es la request entera (`completion`), no solo el ítem. Se buscan los archivos
+   * más grandes que de verdad llaman a `dodefault(` y se pide la lista con el cursor adentro.
+   */
+  it('completion dentro de un dodefault( en los archivos más grandes que lo usan', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+    const api = { index, resolver: new Resolver(index, () => [], () => api), plugins: () => [] } as unknown as HostApi;
+
+    const candidatos = [...index.allFiles()]
+      .map((f) => {
+        const p = decodeURIComponent(f.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' '));
+        let size = 0;
+        try {
+          size = fs.statSync(p).size;
+        } catch {
+          /* fuera del disco: se saltea */
+        }
+        return { uri: f.uri, path: p, size };
+      })
+      .filter((f) => f.size > 0 && f.size <= SCAN.maxFileSizeKB * 1024)
+      .sort((a, b) => b.size - a.size);
+
+    let peor = 0;
+    let medidos = 0;
+    for (const f of candidatos) {
+      if (medidos >= 5) break;
+      const text = readPrgSync(f.path);
+      // Parsear es lo caro: se saltean antes los archivos que no llaman a dodefault.
+      if (!/\bdodefault\s*\(/i.test(text)) continue;
+      const lineas = text.split(/\r\n|\n|\r/);
+      const parsed = parsePrg(text, f.uri);
+      for (let linea = 0; linea < lineas.length && medidos < 5; linea++) {
+        const col = lineas[linea].toLowerCase().indexOf('dodefault(');
+        if (col < 0 || /^\s*[*&]/.test(lineas[linea])) continue;
+        // Se mide la request entera: armar el contexto y la lista.
+        const t0 = Date.now();
+        const ctx = buildCursorContext(f.uri, text, parsed, { line: linea, character: col + 'dodefault('.length }, index, LAYER);
+        const lista = completion(ctx, { noteCategories: [] }, api);
+        const ms = Date.now() - t0;
+        // Solo cuenta el archivo si el ítem salió: con un método sin parámetros se corta antes y no se mide nada.
+        if (lista.items[0]?.sortText !== '0_dodefault') continue;
+        medidos++;
+        peor = Math.max(peor, ms);
+        console.log(`${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  completion en dodefault( ${ms} ms  (${lista.items.length} ítems, primero: ${lista.items[0].label})`);
+      }
+    }
+    console.log(`peor caso: ${peor} ms (presupuesto al escribir: 100 ms)`);
+    expect(peor).toBeLessThanOrEqual(100);
+    expect(medidos).toBeGreaterThan(0);
   }, 600_000);
 });

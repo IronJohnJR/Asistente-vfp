@@ -33,6 +33,7 @@ import { documentHighlights } from './features/documentHighlight';
 import { incomingCalls, outgoingCalls, prepareCallHierarchy } from './features/callHierarchy';
 import { inlayHints } from './features/inlayHints';
 import { codeLenses, SHOW_LOCATIONS_COMMAND } from './features/codeLens';
+import { nativeSignature } from './data/nativeFunctions';
 import { removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
 import { argumentTypeDiagnostics } from './features/argumentTypes';
 import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
@@ -338,7 +339,7 @@ export class LspHost {
             const s = pl.signatureFallback?.(callee, hasReceiver);
             if (s?.length) return s;
           }
-          return undefined;
+          return nativeSignature(callee, hasReceiver);
         };
         return signatureHelp(this.index, this.resolver, ctx, fallback) ?? null;
       }),

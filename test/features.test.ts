@@ -11,6 +11,7 @@ import { pathToUri } from '../src/core/uri';
 import { buildCursorContext, Resolver } from '../src/core/features/resolve';
 import { hoverMarkdown } from '../src/core/features/hover';
 import { signatureHelp } from '../src/core/features/signatureHelp';
+import { nativeFunction, nativeFunctionsWithPrefix, nativeSignature } from '../src/core/data/nativeFunctions';
 import { definitionWithLocals, documentSymbols, implementationLocations, typeDefinitionLocations } from '../src/core/features/navigation';
 import { documentLinks } from '../src/core/features/documentLinks';
 import { removeSemicolonFix, toLspDiagnostic } from '../src/core/features/diagnostics';
@@ -112,6 +113,21 @@ describe('signature help', () => {
     const shc = signatureHelp(index, resolver, cont)!;
     expect(shc.signatures[0].label).toMatch(/^Foo\(/);
     expect(shc.activeParameter).toBe(1);
+  });
+
+  it('una función nativa de VFP sale del catálogo propio, y nunca con receptor', () => {
+    const rel = 'base/ColaboradorListaDinamica.prg';
+    const needle = 'strtran( lcEntidad, "ADT_", "" )';
+    const ctx = ctxAt(rel, needle, 1, 'strtran( lcEntidad, "ADT_", '.length);
+    const sh = signatureHelp(index, resolver, ctx, nativeSignature)!;
+    expect(sh.signatures[0].label).toMatch(/^STRTRAN\(/);
+    expect(sh.activeParameter).toBe(2);
+    // Sin el catálogo no hay nada que mostrar: `strtran` no es un método del workspace.
+    expect(signatureHelp(index, resolver, ctx)).toBeUndefined();
+    // `loX.Strtran(` es un método de una clase, no la función nativa.
+    expect(nativeSignature('strtran', true)).toBeUndefined();
+    expect(nativeFunction('STRTRAN')?.name).toBe('STRTRAN');
+    expect(nativeFunctionsWithPrefix('strt', 10).map((f) => f.name)).toContain('STRTRAN');
   });
 });
 

@@ -8,6 +8,17 @@ import { CodeAction, CodeActionKind, Diagnostic, DiagnosticSeverity, DiagnosticT
 import { ParseDiagnostic } from '../model';
 import type { AddLocalData } from './undeclaredVariables';
 
+/**
+ * Cómo se escribe un mensaje de diagnóstico (P2.5): **`<Problema>: <detalle>.`** El problema es una
+ * etiqueta nominal corta, no una oración; el detalle es una sola oración terminada en punto; los símbolos
+ * van como `Clase.Metodo` y los literales entre comillas. El código no se nombra: el editor lo muestra
+ * aparte. `test/mensajes.test.ts` lo verifica en todos los mensajes que producen los fixtures.
+ */
+/** `Clase.Metodo`, o solo el nombre si la declaración no está dentro de una clase. */
+export function symbolName(decl: { name: string; className?: string }): string {
+  return decl.className ? `${decl.className}.${decl.name}` : decl.name;
+}
+
 export const DIAGNOSTIC_SOURCE = 'Asistente VFP';
 
 const SEVERITY: Record<ParseDiagnostic['severity'], DiagnosticSeverity> = {

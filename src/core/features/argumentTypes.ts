@@ -9,6 +9,7 @@ import { ClassEntry, LayerInfo, MemberEntry, SymbolIndex } from '../index/symbol
 import { isPrimitiveType, memberLocals, splitTopLevel } from '../parser/prgParser';
 import { LogicalLine, logicalLineAt, toPosition } from '../text/logicalLines';
 import { buildCursorContext, CursorContext, findEnclosingCall, Resolver } from './resolve';
+import { symbolName } from './diagnostics';
 
 /** Códigos de los diagnósticos (para filtrarlos o desactivarlos). */
 export const ARG_TYPE_MISMATCH = 'argTypeMismatch';
@@ -227,7 +228,7 @@ function checkLine(
         // hoy. Hasta que la severidad sea configurable, el aviso no tiene que tapar los errores.
         severity: 'info',
         code: ARG_TYPE_MISMATCH,
-        message: `Tipo incorrecto: se esperaba ${param.type} y se recibió ${arg.type.label} (parámetro ${param.name} de ${candidates[0].decl.name}).`,
+        message: `Tipo incorrecto: el parámetro ${param.name} de ${symbolName(candidates[0].decl)} se declaró ${param.type} y recibe ${arg.type.label}.`,
       });
     });
   }

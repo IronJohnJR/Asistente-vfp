@@ -82,7 +82,7 @@ describe('reglas de la convención NOTE', () => {
     expect(codes(text, NEUTRO)).not.toContain('N6');
     const n6 = diags(text, EXIGENTE).filter((d) => d.code === 'N6');
     // Init es del ciclo de vida de VFP e Interno no es público.
-    expect(n6.map((d) => d.message)).toEqual(['Método público de una clase base sin NOTE: Base.Publico.']);
+    expect(n6.map((d) => d.message)).toEqual(['Método público sin NOTE: Base.Publico es público en una clase con descendientes.']);
   });
 
   it('N4: un NOTE dentro del cuerpo reemplaza al D1 del parser', () => {
@@ -90,7 +90,7 @@ describe('reglas de la convención NOTE', () => {
     const parsed = parsePrg(text, URI);
     const out = reclassifyNoteDiagnostics(parsed.diagnostics, parsed);
     expect(out.map((d) => d.code)).toEqual(['N4']);
-    expect(out[0].message).toContain('se reserva para documentar declaraciones');
+    expect(out[0].message).toBe('NOTE dentro del cuerpo de una función: el NOTE documenta declaraciones, y dentro del cuerpo van && o *!*.');
   });
 });
 

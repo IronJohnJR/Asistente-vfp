@@ -531,7 +531,7 @@ export function parsePrg(text: string, uri: string, options: ParseOptions = {}):
         code: 'D1',
         severity: 'warning',
         message:
-          'NOTE huérfano: no lo sigue una declaración (function, procedure, define class o propiedad). Entre el NOTE y la declaración solo puede haber líneas en blanco, separadores *--- o etiquetas *-- @.',
+          'NOTE huérfano: no lo sigue una declaración (function, procedure, define class o una propiedad), y entre los dos solo puede haber líneas en blanco, separadores *--- o etiquetas *-- @.',
         range: { start: b.doc.range!.start, end: { line: b.startLine, character: scanned[b.startLine].text.length } },
       });
     }

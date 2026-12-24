@@ -192,6 +192,31 @@ const ENDWITH_RE = /^\s*endwith\b/i;
 /** Máximo de cadenas anidadas en `resolveChainType` (inferencia que depende de otra inferencia). */
 const MAX_CHAIN_NESTING = 16;
 
+/**
+ * Llamada que contiene un string literal, descrita para los plugins: qué se llama, en qué argumento
+ * está el cursor y qué literales tienen los demás. Lo usan `stringResolvers` (ir a la definición) y
+ * `stringCompletion` (completar el literal), para que los dos vean exactamente lo mismo.
+ */
+export function stringCallContext(ll: LogicalLine, strStart: number, strEnd: number, value: string): StringCallContext | undefined {
+  const call = findEnclosingCall(ll, strStart);
+  if (!call) return undefined;
+  const closeIdx = call.closeIdx < 0 ? ll.masked.length : call.closeIdx;
+  const literals = splitTopLevel(ll.masked, call.openIdx + 1, closeIdx).map((part) => {
+    const raw = ll.masked.substring(part.start, part.end);
+    const s = part.start + (raw.length - raw.trimStart().length);
+    const e = part.start + raw.trimEnd().length;
+    return ll.strings.find((st) => st.start === s && st.end === e)?.value;
+  });
+  return {
+    callee: call.callee,
+    receiver: call.chain ? call.chain.join('.') : '',
+    argIndex: call.argIndex,
+    literal: value,
+    literals,
+    range: { start: toPosition(ll, strStart + 1), end: toPosition(ll, strEnd - 1) },
+  };
+}
+
 export class Resolver {
   constructor(
     readonly index: SymbolIndex,
@@ -549,17 +574,9 @@ export class Resolver {
     if (/\bof\s+$/i.test(ll.masked.substring(0, strStart))) {
       return { kind: 'file', word: value, range, files: this.index.filesNamed(baseNameNoExt(value)), multi: true };
     }
-    const call = findEnclosingCall(ll, strStart);
-    if (!call) return undefined;
-    const closeIdx = call.closeIdx < 0 ? ll.masked.length : call.closeIdx;
-    const literals = splitTopLevel(ll.masked, call.openIdx + 1, closeIdx).map((part) => {
-      const raw = ll.masked.substring(part.start, part.end);
-      const s = part.start + (raw.length - raw.trimStart().length);
-      const e = part.start + raw.trimEnd().length;
-      return ll.strings.find((st) => st.start === s && st.end === e)?.value;
-    });
-    const receiver = call.chain ? call.chain.join('.') : '';
-    const sc: StringCallContext = { callee: call.callee, receiver, argIndex: call.argIndex, literal: value, literals, range };
+    const sc = stringCallContext(ll, strStart, strEnd, value);
+    if (!sc) return undefined;
+    const call = { callee: sc.callee, argIndex: sc.argIndex };
     const api = this.api();
     for (const p of this.plugins()) {
       for (const sr of p.stringResolvers ?? []) {

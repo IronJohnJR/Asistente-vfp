@@ -8,6 +8,7 @@ import type { CodeAction, CompletionItem, CompletionList, Connection, Diagnostic
 import { ParseDiagnostic, ParsedFile, Rng, VarDecl } from './model';
 import { ClassEntry, FileEntry, LayerInfo, MemberEntry, SymbolIndex } from './index/symbolIndex';
 import type { CursorContext, Resolver } from './features/resolve';
+import type { CompletionWord } from './features/completion';
 import type { Tracer } from './trace';
 
 /** Raíz a indexar. */
@@ -128,9 +129,11 @@ export interface VfpPlugin {
   excludeFromSearch?(uri: string, api: HostApi): boolean;
   /**
    * Ítems de completion que el núcleo no puede conocer: globales del framework, archivos generados.
-   * Se suman a los del núcleo (locales, miembros, procedimientos, tipos).
+   * Se suman a los del núcleo (locales, miembros, procedimientos, tipos), con el mismo `add` que respeta
+   * el tope y los duplicados. El orden es por `sortText`: 1 locales, 2 miembros, 3 globales,
+   * 4 clases y tipos tras `as`, 5 procedimientos, 6 funciones nativas.
    */
-  completionItems?(ctx: CursorContext, api: HostApi): CompletionItem[] | undefined;
+  completionItems?(word: CompletionWord, ctx: CursorContext, api: HostApi): CompletionItem[] | undefined;
   /**
    * Completion dentro de un string literal, por ejemplo los nombres que una fábrica puede resolver.
    * Es el espejo de `stringResolvers`, que hace lo mismo para ir a la definición.

@@ -23,6 +23,7 @@ export * from './features/documentHighlight';
 export * from './features/callHierarchy';
 export * from './features/inlayHints';
 export * from './features/codeLens';
+export * from './features/completion';
 export * from './data/nativeFunctions';
 export * from './features/hover';
 export * from './features/signatureHelp';

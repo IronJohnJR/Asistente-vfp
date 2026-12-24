@@ -8,3 +8,4 @@ vitest.config.ts
 tsconfig.json
 .gitignore
 *.code-workspace
+CONTRIBUTING.md

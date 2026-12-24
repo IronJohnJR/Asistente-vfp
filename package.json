@@ -2,8 +2,18 @@
   "name": "asistente-vfp",
   "displayName": "Asistente VFP",
   "description": "Navegación semántica, ayuda contextual y docstrings NOTE para Visual FoxPro (.prg).",
-  "version": "0.1.0",
-  "publisher": "local",
+  "version": "0.3.0",
+  "publisher": "juan-rossano",
+  "author": "Juan Rossano",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/IronJohnJR/Asistente-vfp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/IronJohnJR/Asistente-vfp/issues"
+  },
+  "homepage": "https://github.com/IronJohnJR/Asistente-vfp#readme",
   "license": "MPL-2.0",
   "engines": {
     "vscode": "^1.88.0"
@@ -196,7 +206,7 @@
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "package": "npm run typecheck && npm run build -- --production && vsce package --no-dependencies --allow-missing-repository"
+    "package": "npm run typecheck && npm run build -- --production && vsce package --no-dependencies"
   },
   "dependencies": {
     "fast-glob": "3.3.2",

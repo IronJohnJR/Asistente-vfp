@@ -5,7 +5,7 @@
  * Copyright (c) 2026 Juan Rossano. */
 
 import * as path from 'path';
-import type { Connection, InitializeResult, ServerCapabilities } from 'vscode-languageserver';
+import { ErrorCodes, ResponseError, type Connection, type InitializeResult, type ServerCapabilities } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { CodeAction, Diagnostic } from 'vscode-languageserver-types';
 import { ParsedFile } from './model';
@@ -34,6 +34,7 @@ import { incomingCalls, outgoingCalls, prepareCallHierarchy } from './features/c
 import { inlayHints } from './features/inlayHints';
 import { codeLenses, SHOW_LOCATIONS_COMMAND } from './features/codeLens';
 import { foldingRanges } from './features/folding';
+import { prepareRename, renameEdits, RenameError } from './features/rename';
 import { selectionRanges } from './features/selectionRange';
 import { nativeSignature } from './data/nativeFunctions';
 import { completion, resolveCompletionItem } from './features/completion';
@@ -163,6 +164,8 @@ export class LspHost {
   private pending = new Map<string, NodeJS.Timeout>();
   private workspaceFolders: string[] = [];
   private storagePath: string | undefined;
+  /** El cliente sabe mostrar cambios a confirmar en la vista previa del rename. */
+  private changeAnnotations = false;
   private rawSettings: Record<string, unknown> = {};
   private settings: CoreSettings = readCoreSettings(undefined);
   private roots: RootSpec[] = [];
@@ -240,6 +243,7 @@ export class LspHost {
       codeLensProvider: { resolveProvider: false },
       foldingRangeProvider: true,
       selectionRangeProvider: true,
+      renameProvider: { prepareProvider: true },
     };
     // Siempre se anuncia: al inicializar todavía no llegó la configuración del cliente. Si está
     // apagada, los handlers devuelven vacío (igual que `documentSymbols`).
@@ -265,6 +269,8 @@ export class LspHost {
       this.activeNote = active.note;
       // El proyecto activo va primero: lo usan las prioridades de capa, las soluciones y los generados.
       this.workspaceFolders = active.index > 0 ? [folders[active.index], ...folders.filter((_, i) => i !== active.index)] : folders;
+      // Sin esto, el cliente no sabe mostrar los cambios «a confirmar» del rename.
+      this.changeAnnotations = !!params.capabilities?.workspace?.workspaceEdit?.changeAnnotationSupport;
       return { capabilities: this.capabilities() };
     });
     c.onInitialized(async () => {
@@ -426,6 +432,31 @@ export class LspHost {
         const ctx = await this.estructuraContext(p.textDocument.uri);
         if (!ctx) return [];
         return selectionRanges(ctx, p.positions, foldingRanges(ctx));
+      }),
+    );
+    // Rename nivel 1 (P1.7): locales y parámetros dentro de su método. Lo que no se puede cambiar
+    // completo se rechaza con un mensaje, que es lo que el cliente muestra.
+    c.onPrepareRename(
+      t('prepareRename', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return null;
+        try {
+          return prepareRename(ctx, this.api);
+        } catch (e) {
+          return new ResponseError(ErrorCodes.InvalidRequest, (e as Error).message);
+        }
+      }),
+    );
+    c.onRenameRequest(
+      t('rename', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return null;
+        try {
+          return renameEdits(ctx, p.newName, this.api, { annotations: this.changeAnnotations });
+        } catch (e) {
+          if (e instanceof RenameError) return new ResponseError(ErrorCodes.InvalidRequest, e.message);
+          throw e;
+        }
       }),
     );
     c.onCodeLens(

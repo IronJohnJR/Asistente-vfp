@@ -26,6 +26,7 @@ Es la versión **genérica**: sirve para cualquier sistema VFP, no depende de ni
 | **Inlay Hints** | El tipo deducido al final del lado izquierdo de una asignación (`loX‹: Clase› = …`) y, si se pide, el nombre del parámetro antes de cada argumento. |
 | **CodeLens** | Sobre una clase, cuántas subclases tiene; sobre un método, cuántos overrides y a qué ancestro redefine. Al hacer clic, la lista se abre en un *peek*. |
 | **Tipos deducidos** | Una variable o una propiedad sin `AS` toma la clase de lo último que se le asignó: `createobject()`, `newobject()` o una llamada con tipo de retorno. `this.oX = …` se busca en la clase y en sus ancestros, también dentro de un `WITH THIS`. |
+| **Rename** (F2) | Renombra una variable local o un parámetro en todo su método: la declaración, la firma, los usos y los `m.nombre`. No sale del método, así que una variable con el mismo nombre en otro método queda intacta, y tampoco toca los comentarios. Si el nombre aparece dentro de un literal de texto (`evaluate("lcX")`), el cambio se ofrece **a confirmar** en la vista previa del refactor. Se rechaza, con el motivo, si el método usa macros (`&`), si el nombre nuevo no es un identificador válido o si ya hay otra variable así en el método. Métodos, propiedades y clases todavía no se renombran. |
 | **Folding** | Pliega por estructura del lenguaje, no por indentación: clase, métodos (también los que no cierran con `endfunc`), `with`, `if` / `else`, `do case` con un tramo por `case`, `for` / `scan` / `do while`, `try` / `catch`, `text…endtext`, `#if…#endif` y los grupos de comentarios, incluido el bloque `NOTE` con sus continuaciones `;`. Un `endif` escrito en un string, en un comentario o dentro de un `TEXT` no cierra nada. Los archivos que el índice no parsea enteros siguen plegando por indentación. |
 | **Selection Range** (Shift+Alt+→) | Expande la selección por pasos: palabra → cadena `a.b.c` o grupo entre paréntesis → sentencia (la línea lógica, con sus continuaciones `;`) → cada bloque que la contiene → método → clase → archivo. |
 | **Semantic Tokens** | Colorea por significado encima de la gramática: clases, métodos, propiedades, variables, parámetros, procedimientos y constantes `#define`. Marca `declaration` en la definición y `deprecated` en lo que tenga `NOTE` `[Obsoleto]`. `_screen` y las globales con tipo conocido van como `defaultLibrary`. **Solo colorea lo que resuelve con certeza:** un miembro de receptor desconocido se deja sin color, porque un color afirma algo. Responde `/full`, `/range` (lo visible) y `/full/delta`. No colorea los archivos que el índice no parsea enteros (más grandes que `vfp.index.maxFileSizeKB` o que coincidan con `vfp.index.headersOnly`): ahí no tiene los símbolos, y queda el color de la gramática. |
@@ -146,7 +147,8 @@ En orden, lo que sigue:
   ni `PRIVATE` del método.
 - **Chequeo de tipos al asignar:** la misma comparación que ya hace `argTypeMismatch` con los argumentos,
   aplicada a `loX = …` cuando `loX` se declaró con `AS`.
-- **Rename** de locales, parámetros, métodos y propiedades, con la jerarquía al día.
+- **Rename de métodos y propiedades**, con la familia de overrides al día: hoy solo se renombran locales y
+  parámetros.
 - **Overrides al escribir `function`** dentro de una subclase: ofrecer los métodos del padre con su firma.
 - **Reglas de estilo configurables:** método más largo que N líneas y anidamiento de condicionales más
   profundo que N niveles.

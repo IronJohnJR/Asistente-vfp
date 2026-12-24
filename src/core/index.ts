@@ -37,5 +37,6 @@ export * from './features/argumentTypes';
 export * from './features/semanticTokens';
 export * from './features/folding';
 export * from './features/selectionRange';
+export * from './features/rename';
 export * from './trace';
 export * from './lspHost';

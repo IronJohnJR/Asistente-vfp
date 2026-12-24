@@ -32,7 +32,7 @@ Es la versión **genérica**: sirve para cualquier sistema VFP, no depende de ni
 | **Diagnósticos** | **D1** `NOTE` huérfano (warning). **D2** comentario cuya última línea termina en `;` y se come la declaración siguiente (error, con *quick fix* "Quitar el ';' final"). Y las reglas de la convención `NOTE`, **N0** a **N6** (ver abajo). |
 | **Tipo de los argumentos** | `argTypeMismatch` avisa cuando un argumento no coincide con el `AS` del parámetro: *"Tipo incorrecto: se esperaba Character y se recibió Numeric"*. Solo con tipos inequívocos (literales `"…"`, `'…'`, `[…]`, números, `.T.`/`.F.`, fechas `{^…}`, y variables o parámetros con `AS`) y llamadas resueltas sin heurística. Los numéricos son compatibles entre sí, `Date` con `DateTime` y `Character` con `String`/`Memo`/`Varchar`. `.NULL.` y los parámetros sin `AS` o `Variant` aceptan cualquier cosa; un parámetro de clase acepta cualquier objeto; un `AS` con un tipo desconocido no se valida. |
 | **Quick fixes de `NOTE`** | Poner una de las categorías configuradas, agregar a `Parametros:` los que faltan (respetando los `;` y la indentación del bloque) y generar el `NOTE` completo desde la firma. |
-| **Snippets** | `note`, `notes`, `funcnote`. |
+| **Snippets** | `note`, `notes`, `funcnote`. Además, al presionar Enter en una línea `NOTE` que termina en `;`, la línea nueva sale con la sangría de la continuación (dos tabs), como la escriben los snippets. |
 
 ## Docstrings `NOTE`
 

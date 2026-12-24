@@ -96,6 +96,12 @@ export interface VfpPlugin {
   /** Llamadas cuyos argumentos registra el parser (en minúsculas). */
   callNames?: string[];
   typeResolvers?: TypeResolver[];
+  /**
+   * Tipo del lado derecho de una asignación que el núcleo no sabe resolver: las fábricas del
+   * framework (`loX = InstanciarEntidad(Cliente)`). El núcleo ya resuelve `createobject()`,
+   * `newobject()` y los encadenamientos (`this.CrearAlgo()`).
+   */
+  assignedFrom?(rhs: string, ctx: CursorContext, api: HostApi): TypeResult | undefined;
   stringResolvers?: StringResolver[];
   capabilities?(): Partial<ServerCapabilities>;
   /** Raíces adicionales a indexar. */

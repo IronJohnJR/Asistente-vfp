@@ -17,6 +17,7 @@ export * from './parser/noteMarkdown';
 export * from './index/symbolIndex';
 export * from './index/workspaceScanner';
 export * from './features/resolve';
+export * from './features/assignments';
 export * from './features/context';
 export * from './features/references';
 export * from './features/documentHighlight';

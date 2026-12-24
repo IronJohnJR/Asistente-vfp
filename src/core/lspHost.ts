@@ -39,8 +39,9 @@ import { selectionRanges } from './features/selectionRange';
 import { nativeSignature } from './data/nativeFunctions';
 import { completion, resolveCompletionItem } from './features/completion';
 import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from './features/noteDiagnostics';
-import { removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
+import { addLocalFix, removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
 import { argumentDiagnostics } from './features/argumentTypes';
+import { undeclaredVariableDiagnostics } from './features/undeclaredVariables';
 import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
 import { readPrg, splitLines } from './text/encoding';
 import { formatMs, readTraceMode, TraceMode, Tracer } from './trace';
@@ -58,6 +59,8 @@ export interface CoreSettings {
   argumentTypes: boolean;
   /** Advertir cuando un `dodefault()` pasa más argumentos que los que recibe el método del padre (A1). */
   dodefaultArguments: boolean;
+  /** Avisar cuando un método asigna a una variable que no declaró (L1). */
+  undeclaredVariables: boolean;
   /** Colorear por significado encima de la gramática TextMate. */
   semanticTokens: boolean;
   /** Incluir en Find References los usos de receptor desconocido, al final de la lista. */
@@ -133,6 +136,7 @@ function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSetting
     documentSymbols: get('features.documentSymbols', true),
     argumentTypes: get('diagnostics.argumentTypes', true),
     dodefaultArguments: get('diagnostics.dodefaultArguments', true),
+    undeclaredVariables: get('diagnostics.undeclaredVariables', true),
     semanticTokens: get('semanticTokens.enabled', true),
     referencesIncludeHeuristic: get('references.includeHeuristic', true),
     inlayHintTypes: get('inlayHints.types', true),
@@ -523,6 +527,8 @@ export class LspHost {
         for (const d of p.context.diagnostics) {
           const fix = removeSemicolonFix(p.textDocument.uri, d, lines[d.range.start.line] ?? '');
           if (fix) actions.push(fix);
+          const local = addLocalFix(p.textDocument.uri, d, text?.includes('\r\n') ? '\r\n' : '\n');
+          if (local) actions.push(local);
         }
         if (text !== undefined) {
           const ctx = await this.cursorContext(uri, p.range.start);
@@ -903,6 +909,14 @@ export class LspHost {
         this.connection.console.error(`Argumentos: ${(e as Error).message}`);
       }
       lap('argumentos');
+    }
+    if (this.settings.undeclaredVariables) {
+      try {
+        for (const d of undeclaredVariableDiagnostics(uri, text, parsed, this.api)) diagnostics.push(toLspDiagnostic(d, this.source));
+      } catch (e) {
+        this.connection.console.error(`Variables: ${(e as Error).message}`);
+      }
+      lap('variables');
     }
     for (const pl of this.plugins) {
       try {

@@ -122,6 +122,11 @@
           "default": true,
           "markdownDescription": "Si un método no tiene `NOTE`, mostrar en el hover los comentarios `*`, `*!*` o `&&` que están justo encima."
         },
+        "vfp.diagnostics.undeclaredVariables": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Avisar cuando un método asigna a una variable que no declaró. Solo se miran los nombres con la convención de Visual FoxPro (`lcTexto`, `tnValor`). Código `L1`."
+        },
         "vfp.diagnostics.dodefaultArguments": {
           "type": "boolean",
           "default": true,

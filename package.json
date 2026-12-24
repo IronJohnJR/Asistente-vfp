@@ -115,7 +115,7 @@
         "vfp.diagnostics.argumentTypes": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Advertir cuando un argumento no coincide con el `AS` del parámetro (literales y variables con `AS` del método; solo llamadas resueltas sin heurística). Código `argTypeMismatch`."
+          "markdownDescription": "Avisar, como información, cuando un argumento no coincide con el `AS` del parámetro (literales y variables con `AS` del método; solo llamadas resueltas sin heurística). Código `argTypeMismatch`."
         },
         "vfp.features.documentSymbols": {
           "type": "boolean",

@@ -6,6 +6,7 @@ import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
 import { scanRoots } from '../src/core/index/workspaceScanner';
 import { VFP_BASE_CLASS_NAMES, VFP_BASE_CLASSES } from '../src/core/model';
 import { isPrimitiveType, parsePrg, PRIMITIVE_TYPES } from '../src/core/parser/prgParser';
+import { DiagnosticSeverity } from 'vscode-languageserver-types';
 import { readPrgSync } from '../src/core/text/encoding';
 import { pathToUri } from '../src/core/uri';
 import { buildCursorContext, Resolver } from '../src/core/features/resolve';
@@ -141,9 +142,12 @@ describe('H5: tipo de argumento frente al AS del parámetro', () => {
   const lineOf = (needle: string) => posOf(texts.get(rel)!, needle).line;
   const at = (line: number) => diags().filter((d) => d.range.start.line === line);
 
-  it('literales y variables con AS que no coinciden: Warning con código propio', () => {
+  it('literales y variables con AS que no coinciden: información con código propio', () => {
     const all = diags();
-    expect(all.every((d) => d.severity === 'warning' && d.code === ARG_TYPE_MISMATCH)).toBe(true);
+    // P1.6: información, no advertencia, hasta que la severidad sea configurable (P3.2).
+    expect(all.every((d) => d.severity === 'info' && d.code === ARG_TYPE_MISMATCH)).toBe(true);
+    // Y lo que llega al editor es Information.
+    expect(all.map((d) => toLspDiagnostic(d).severity)).toEqual(all.map(() => DiagnosticSeverity.Information));
     const mal = at(lineOf('this.Recibir( 12,'));
     expect(mal.map((d) => d.message.split(' (')[0])).toEqual([
       'Tipo incorrecto: se esperaba String y se recibió Numeric',

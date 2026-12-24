@@ -34,6 +34,7 @@ export * from './features/diagnostics';
 export * from './features/noteDiagnostics';
 export * from './features/noteEditor';
 export * from './features/argumentTypes';
+export * from './features/undeclaredVariables';
 export * from './features/semanticTokens';
 export * from './features/folding';
 export * from './features/selectionRange';

@@ -168,8 +168,8 @@ export function extractNoteBlocks(scanned: ScannedLine[]): { blocks: NoteBlock[]
         code: 'D2',
         severity: 'error',
         message: isDecl
-          ? `La última línea del comentario termina en ';': VFP toma la declaración de la línea ${swallowed + 1} como parte del comentario y la descarta en silencio.`
-          : `La última línea del comentario termina en ';': VFP toma la línea ${swallowed + 1} como parte del comentario y no la ejecuta.`,
+          ? `Comentario terminado en ';': VFP toma la declaración de la línea ${swallowed + 1} como parte del comentario y la descarta en silencio.`
+          : `Comentario terminado en ';': VFP toma la línea ${swallowed + 1} como parte del comentario y no la ejecuta.`,
         range: {
           start: { line: j, character: last.continuationCol },
           end: { line: j, character: last.continuationCol + 1 },

@@ -15,10 +15,12 @@ import { signatureHelp } from '../src/core/features/signatureHelp';
 import { nativeFunction, nativeFunctionsWithPrefix, nativeSignature } from '../src/core/data/nativeFunctions';
 import { definitionWithLocals, documentSymbols, implementationLocations, typeDefinitionLocations } from '../src/core/features/navigation';
 import { documentLinks } from '../src/core/features/documentLinks';
-import { removeSemicolonFix, toLspDiagnostic } from '../src/core/features/diagnostics';
-import { ARG_TYPE_MISMATCH, argumentTypeDiagnostics, typeGroup } from '../src/core/features/argumentTypes';
+import { addLocalFix, removeSemicolonFix, toLspDiagnostic } from '../src/core/features/diagnostics';
+import { undeclaredVariableDiagnostics, UNDECLARED_VARIABLE } from '../src/core/features/undeclaredVariables';
+import { ARG_TYPE_MISMATCH, argumentDiagnostics, DODEFAULT_ARITY, typeGroup } from '../src/core/features/argumentTypes';
 import type { HostApi } from '../src/core/plugin';
-import { FIXTURES, posOf } from './helpers';
+import type { VfpPlugin } from '../src/core/plugin';
+import { FIXTURES, loadFixture, posOf } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'base', priority: 0, role: 'source' };
 const MISC: LayerInfo = { id: 'misc', label: 'misc', priority: 1, role: 'source' };
@@ -46,6 +48,7 @@ function load(dir: string, layer: LayerInfo): void {
 beforeAll(() => {
   load('base', WS);
   load('misc', MISC);
+  load('herencia', WS);
   load('productoA', DOWN('productoA', 0));
   load('productoB', DOWN('productoB', 1));
   load('productoC', DOWN('productoC', 2));
@@ -101,6 +104,16 @@ describe('signature help', () => {
     expect(signatureHelp(index, resolver, ctx2)!.activeParameter).toBe(1);
   });
 
+  // P2.2: la completion de argumentos y la ayuda de parámetros resuelven el padre con el mismo
+  // `resolveCall`, así que tienen que mostrar el mismo método.
+  it('dentro de un dodefault( muestra la firma del método del padre', () => {
+    const rel = 'productoA/ProductoA_ColaboradorListaDinamica.prg';
+    const ctx = ctxAt(rel, 'dodefault( tcClave )', 1, 'dodefault( '.length);
+    const sh = signatureHelp(index, resolver, ctx)!;
+    expect(sh.signatures[0].label).toContain('ColaboradorListaDinamica.ObtenerConcepto( tcClave as String )');
+    expect(sh.activeParameter).toBe(0);
+  });
+
   it('cuenta comas por nivel, ignora strings y sigue líneas con ;', () => {
     const nested = ctxAt('misc/Firmas.prg', 'Bar( b, c ),  )', 1, 'Bar( b, c ), '.length);
     const sh = signatureHelp(index, resolver, nested)!;
@@ -132,12 +145,142 @@ describe('signature help', () => {
   });
 });
 
+describe('P2.3 (A1): más argumentos que parámetros en dodefault()', () => {
+  const HIJA = 'herencia/Hija.prg';
+  /** Escribe un método entero dentro de la clase Hija y devuelve los avisos A1. */
+  const avisos = (metodo: string, checks = { types: false, dodefaultArguments: true }) => {
+    const text = texts.get(HIJA)!.replace('\t&& AQUI', metodo);
+    const uri = pathToUri(path.join(FIXTURES, HIJA));
+    return argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, WS, checks);
+  };
+  // Abuela.Armar( tcModo, tnVeces ) recibe dos.
+  const TRES = '\tfunction Armar( tcA as String, tnB as Integer, tlC as Boolean ) as Boolean\n\t\treturn dodefault( tcA, tnB, tlC )\n\tendfunc';
+
+  it('avisa, como advertencia y con código A1, cuando se pasan de más', () => {
+    const d = avisos(TRES);
+    expect(d).toHaveLength(1);
+    expect(d[0].severity).toBe('warning');
+    expect(d[0].code).toBe(DODEFAULT_ARITY);
+    expect(d[0].message).toBe('Más argumentos que parámetros: Abuela.Armar recibe 2 y se le pasan 3.');
+    expect(toLspDiagnostic(d[0]).severity).toBe(DiagnosticSeverity.Warning);
+  });
+
+  it('el rango son los argumentos de más', () => {
+    const text = texts.get(HIJA)!.replace('\t&& AQUI', TRES);
+    const d = avisos(TRES)[0];
+    expect(d.range.start).toEqual(posOf(text, 'tlC )', 1));
+    expect(d.range.end.character - d.range.start.character).toBe('tlC'.length);
+  });
+
+  it('no avisa si se pasan menos o los justos: los que faltan llegan como .F.', () => {
+    expect(avisos('\tfunction Armar( tcA as String ) as Boolean\n\t\treturn dodefault( tcA )\n\tendfunc')).toEqual([]);
+    expect(avisos('\tfunction Armar( tcA as String, tnB as Integer ) as Boolean\n\t\treturn dodefault( tcA, tnB )\n\tendfunc')).toEqual([]);
+    expect(avisos('\tfunction Armar( tcA as String ) as Boolean\n\t\treturn dodefault()\n\tendfunc')).toEqual([]);
+  });
+
+  it('no avisa si el padre no se resuelve ni si algún argumento usa una macro', () => {
+    expect(avisos('\tfunction Inventado( tcA as String ) as Void\n\t\tdodefault( tcA, tcA, tcA )\n\tendfunc')).toEqual([]);
+    expect(avisos('\tfunction Armar( tcA as String ) as Boolean\n\t\treturn dodefault( tcA, tcA, &tcA )\n\tendfunc')).toEqual([]);
+    // Fuera de una clase no hay padre.
+    const rel = 'misc/Firmas.prg';
+    const text = texts.get(rel)!.replace('return tcA + tcB + tcC', 'return dodefault( tcA, tcB, tcC )');
+    const uri = pathToUri(path.join(FIXTURES, rel));
+    expect(argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC, { types: false, dodefaultArguments: true })).toEqual([]);
+  });
+
+  it('cada chequeo va con su setting, en el mismo recorrido', () => {
+    expect(avisos(TRES, { types: false, dodefaultArguments: false })).toEqual([]);
+    // Encendidos los dos, A1 sigue saliendo: comparten el recorrido pero no se pisan.
+    expect(avisos(TRES, { types: true, dodefaultArguments: true }).some((d) => d.code === DODEFAULT_ARITY)).toBe(true);
+  });
+});
+
+describe('P2.4 (L1): variable que el método no declaró', () => {
+  const SUELTAS = 'variables/Sueltas.prg';
+  const fx = () => loadFixture(SUELTAS);
+  /** HostApi mínima: la regla solo la usa para preguntar si el archivo se edita a mano. */
+  const apiCon = (plugins: VfpPlugin[] = []): HostApi => ({ plugins: () => plugins, index }) as unknown as HostApi;
+  const avisos = (plugins?: VfpPlugin[]) => {
+    const { text, uri } = fx();
+    return undeclaredVariableDiagnostics(uri, text, parsePrg(text, uri), apiCon(plugins));
+  };
+  const nombreEn = (needle: string, occurrence = 1) => {
+    const { line } = posOf(fx().text, needle, occurrence);
+    return avisos().filter((d) => d.range.start.line === line);
+  };
+
+  it('avisa una vez por nombre, como información y con código L1', () => {
+    const d = avisos();
+    expect(d.map((x) => fx().text.split(/\r\n|\n/)[x.range.start.line].trim())).toEqual([
+      'lnTotal = 0',
+      'lcOtro = tcModo',
+      'store 0 to lnA, lnB',
+      'store 0 to lnA, lnB',
+      'for lnI = 1 to 10',
+      'lcProcedimiento = "sí"',
+    ]);
+    const primero = d[0];
+    expect(primero.severity).toBe('info');
+    expect(primero.code).toBe(UNDECLARED_VARIABLE);
+    expect(primero.message).toBe('Variable no declarada: lnTotal no está en local, lparameters ni parameters del método.');
+    expect(toLspDiagnostic(primero).severity).toBe(DiagnosticSeverity.Information);
+    // El rango es el nombre, no la línea entera.
+    expect(primero.range.start).toEqual(posOf(fx().text, 'lnTotal = 0'));
+    expect(primero.range.end.character - primero.range.start.character).toBe('lnTotal'.length);
+    // `store … to a, b` avisa por los dos; `for x =` por la variable de control.
+    expect(avisos().filter((x) => /lnA|lnB|lnI/.test(x.message))).toHaveLength(3);
+  });
+
+  it('no avisa por un miembro, por un prefijo que no es de la convención, ni fuera de un método', () => {
+    expect(nombreEn('this.oItem = 1')).toEqual([]);
+    expect(nombreEn('loObj.nX = 2')).toEqual([]);
+    expect(nombreEn('.oItem = 3')).toEqual([]);
+    for (const n of ['total = 1', 'theValue = 2', 'pcSuelta = 3', 'gcSuelta = 4', 'lntotal = 5']) expect(nombreEn(n)).toEqual([]);
+    expect(nombreEn('lcArchivo = "no avisa"')).toEqual([]);
+  });
+
+  it('local, private, public, lparameters, los parámetros y dimension cuentan como declarados', () => {
+    for (const n of ['lcTexto = tcModo', 'pcDato = tcModo', 'gcDato = tcModo', 'laLista[1] = tcModo', 'tcModo = "otro"']) {
+      expect(nombreEn(n)).toEqual([]);
+    }
+  });
+
+  it('una línea con macro no se analiza: no se sabe a qué se le asigna', () => {
+    expect(nombreEn('lnDesdeMacro = &lcQue')).toEqual([]);
+  });
+
+  it('el quick fix agrega el nombre al local que ya existe', () => {
+    const { text, uri } = fx();
+    const fix = addLocalFix(uri, toLspDiagnostic(avisos()[0]))!;
+    expect(fix.title).toBe('Declarar lnTotal como local');
+    const edit = fix.edit!.changes![uri][0];
+    expect(edit.newText).toBe(', lnTotal');
+    expect(edit.range.start).toEqual(posOf(text, 'local lcTexto\n', 1, 'local lcTexto'.length));
+  });
+
+  it('sin local previo, el quick fix escribe la línea después de lparameters', () => {
+    const { text, uri } = fx();
+    const d = avisos().find((x) => x.message.includes('lcOtro'))!;
+    const edit = addLocalFix(uri, toLspDiagnostic(d))!.edit!.changes![uri][0];
+    expect(edit.newText).toBe('\t\tlocal lcOtro\n');
+    expect(edit.range.start).toEqual({ line: posOf(text, 'lcOtro = tcModo').line, character: 0 });
+    // Y si no hay ni lparameters, antes de la primera sentencia del cuerpo.
+    const bucle = avisos().find((x) => x.message.includes('lnI'))!;
+    const otro = addLocalFix(uri, toLspDiagnostic(bucle))!.edit!.changes![uri][0];
+    expect(otro.range.start).toEqual({ line: posOf(text, 'for lnI = 1 to 10').line, character: 0 });
+  });
+
+  it('un archivo que nadie edita a mano no se analiza', () => {
+    expect(avisos([{ id: 'falso', readOnly: () => 'código generado' }])).toEqual([]);
+  });
+});
+
 describe('H5: tipo de argumento frente al AS del parámetro', () => {
   const rel = 'misc/TiposArgumento.prg';
   const diags = () => {
     const text = texts.get(rel)!;
     const uri = pathToUri(path.join(FIXTURES, rel));
-    return argumentTypeDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC);
+    return argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC, { types: true, dodefaultArguments: false });
   };
   const lineOf = (needle: string) => posOf(texts.get(rel)!, needle).line;
   const at = (line: number) => diags().filter((d) => d.range.start.line === line);
@@ -149,12 +292,12 @@ describe('H5: tipo de argumento frente al AS del parámetro', () => {
     // Y lo que llega al editor es Information.
     expect(all.map((d) => toLspDiagnostic(d).severity)).toEqual(all.map(() => DiagnosticSeverity.Information));
     const mal = at(lineOf('this.Recibir( 12,'));
-    expect(mal.map((d) => d.message.split(' (')[0])).toEqual([
-      'Tipo incorrecto: se esperaba String y se recibió Numeric',
-      'Tipo incorrecto: se esperaba Integer y se recibió Character',
-      'Tipo incorrecto: se esperaba Date y se recibió Character',
-      'Tipo incorrecto: se esperaba Logical y se recibió Numeric',
-      'Tipo incorrecto: se esperaba Custom y se recibió Character',
+    expect(mal.map((d) => d.message)).toEqual([
+      'Tipo incorrecto: el parámetro tcTexto de TiposArgumento.Recibir se declaró String y recibe Numeric.',
+      'Tipo incorrecto: el parámetro tnNumero de TiposArgumento.Recibir se declaró Integer y recibe Character.',
+      'Tipo incorrecto: el parámetro tdFecha de TiposArgumento.Recibir se declaró Date y recibe Character.',
+      'Tipo incorrecto: el parámetro tlFlag de TiposArgumento.Recibir se declaró Logical y recibe Numeric.',
+      'Tipo incorrecto: el parámetro toObj de TiposArgumento.Recibir se declaró Custom y recibe Character.',
     ]);
     // El rango es el del argumento.
     const text = texts.get(rel)!;
@@ -172,16 +315,21 @@ describe('H5: tipo de argumento frente al AS del parámetro', () => {
   });
 
   it('variables con AS del método', () => {
-    expect(at(lineOf('this.Recibir( lnCant')).map((d) => d.message.split(' (')[0])).toEqual([
-      'Tipo incorrecto: se esperaba String y se recibió Integer',
-      'Tipo incorrecto: se esperaba Integer y se recibió Character',
-      'Tipo incorrecto: se esperaba Custom y se recibió Integer',
+    expect(at(lineOf('this.Recibir( lnCant')).map((d) => d.message)).toEqual([
+      'Tipo incorrecto: el parámetro tcTexto de TiposArgumento.Recibir se declaró String y recibe Integer.',
+      'Tipo incorrecto: el parámetro tnNumero de TiposArgumento.Recibir se declaró Integer y recibe Character.',
+      'Tipo incorrecto: el parámetro toObj de TiposArgumento.Recibir se declaró Custom y recibe Integer.',
     ]);
   });
 
   it('llamadas que siguen con ; y funciones sueltas', () => {
-    expect(at(lineOf('\t\t\t.T. )')).map((d) => d.message.split(' (')[0])).toEqual(['Tipo incorrecto: se esperaba Integer y se recibió Logical']);
-    expect(at(lineOf('Suelta( "x" )')).map((d) => d.message.split(' (')[0])).toEqual(['Tipo incorrecto: se esperaba Number y se recibió Character']);
+    expect(at(lineOf('\t\t\t.T. )')).map((d) => d.message)).toEqual([
+      'Tipo incorrecto: el parámetro tnNumero de TiposArgumento.Recibir se declaró Integer y recibe Logical.',
+    ]);
+    // Una función suelta no está en una clase: el símbolo va sin prefijo.
+    expect(at(lineOf('Suelta( "x" )')).map((d) => d.message)).toEqual([
+      'Tipo incorrecto: el parámetro tnValor de Suelta se declaró Number y recibe Character.',
+    ]);
   });
 
   it('typeGroup: familias de tipos', () => {

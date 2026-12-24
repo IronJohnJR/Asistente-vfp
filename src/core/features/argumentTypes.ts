@@ -5,13 +5,23 @@
  * Copyright (c) 2026 Juan Rossano. */
 
 import { ClassDecl, MemberDecl, ParseDiagnostic, ParsedFile, VarDecl, VFP_BASE_CLASSES } from '../model';
-import { ClassEntry, LayerInfo, SymbolIndex } from '../index/symbolIndex';
+import { ClassEntry, LayerInfo, MemberEntry, SymbolIndex } from '../index/symbolIndex';
 import { isPrimitiveType, memberLocals, splitTopLevel } from '../parser/prgParser';
 import { LogicalLine, logicalLineAt, toPosition } from '../text/logicalLines';
 import { buildCursorContext, CursorContext, findEnclosingCall, Resolver } from './resolve';
+import { symbolName } from './diagnostics';
 
-/** Código del diagnóstico (para filtrarlo o desactivarlo). */
+/** Códigos de los diagnósticos (para filtrarlos o desactivarlos). */
 export const ARG_TYPE_MISMATCH = 'argTypeMismatch';
+export const DODEFAULT_ARITY = 'A1';
+
+/** Qué se revisa al recorrer las llamadas. Cada chequeo tiene su setting. */
+export interface ArgumentChecks {
+  /** `argTypeMismatch`: el tipo de cada argumento contra el `AS` del parámetro. */
+  types: boolean;
+  /** `A1`: un `dodefault()` con más argumentos que los que recibe el método del padre. */
+  dodefaultArguments: boolean;
+}
 
 /** Familia de tipos: dentro de una familia no se reporta. */
 type TypeGroup = 'numeric' | 'text' | 'date' | 'logical' | 'object';
@@ -93,16 +103,19 @@ function argumentType(
 const CALL_RE = /([A-Za-z_]\w*)\s*\(/g;
 
 /**
- * H5: argumentos cuyo tipo no coincide con el `AS` del parámetro. Solo literales y variables con `AS` del método,
- * y solo cuando la llamada resuelve a un único método o función sin heurística.
+ * Diagnósticos de las llamadas, en un solo recorrido: **H5**, argumentos cuyo tipo no coincide con el `AS` del
+ * parámetro (solo literales y variables con `AS` del método), y **A1**, un `dodefault()` con más argumentos que
+ * los que recibe el padre. Los dos piden la llamada resuelta a un único método sin heurística, que es la parte
+ * cara: por eso van juntos y no en dos recorridos.
  */
-export function argumentTypeDiagnostics(
+export function argumentDiagnostics(
   uri: string,
   text: string,
   parsed: ParsedFile,
   index: SymbolIndex,
   resolver: Resolver,
   layer: LayerInfo,
+  checks: ArgumentChecks,
 ): ParseDiagnostic[] {
   const out: ParseDiagnostic[] = [];
   const base = buildCursorContext(uri, text, parsed, { line: 0, character: 0 }, index, layer);
@@ -139,9 +152,32 @@ export function argumentTypeDiagnostics(
     const ll = logicalLineAt(base.scanned, line);
     if (!ll) continue;
     line = ll.endLine;
-    checkLine(ll, contextAt, resolver, localsOf, isClass, out);
+    checkLine(ll, contextAt, resolver, localsOf, isClass, checks, out);
   }
   return out;
+}
+
+/**
+ * A1: `dodefault()` con más argumentos que los parámetros del padre. Pasar de más da error en tiempo de
+ * ejecución; de menos es válido, porque los que faltan llegan como `.F.`. Con una macro (`&`) en algún
+ * argumento no se sabe qué se está pasando, así que no se avisa. El rango son los argumentos de más.
+ */
+function dodefaultArity(ll: LogicalLine, parts: { start: number; end: number }[], parent: MemberEntry, out: ParseDiagnostic[]): void {
+  const textoDe = (part: { start: number; end: number }): string => ll.masked.substring(part.start, part.end);
+  const pasados = parts.length === 1 && !textoDe(parts[0]).trim() ? 0 : parts.length;
+  const recibe = parent.decl.params.length;
+  if (pasados <= recibe || parts.some((part) => textoDe(part).includes('&'))) return;
+  const primero = textoDe(parts[recibe]);
+  const ultimo = textoDe(parts[parts.length - 1]);
+  const start = parts[recibe].start + (primero.length - primero.trimStart().length);
+  const end = parts[parts.length - 1].end - (ultimo.length - ultimo.trimEnd().length);
+  const owner = parent.owner?.decl.name ?? parent.decl.className;
+  out.push({
+    range: { start: toPosition(ll, start), end: toPosition(ll, end) },
+    severity: 'warning',
+    code: DODEFAULT_ARITY,
+    message: `Más argumentos que parámetros: ${owner ? `${owner}.` : ''}${parent.decl.name} recibe ${recibe} y se le pasan ${pasados}.`,
+  });
 }
 
 function checkLine(
@@ -150,6 +186,7 @@ function checkLine(
   resolver: Resolver,
   localsOf: (m: MemberDecl | undefined) => VarDecl[],
   isClass: (name: string) => boolean,
+  checks: ArgumentChecks,
   out: ParseDiagnostic[],
 ): void {
   const masked = ll.masked;
@@ -160,9 +197,11 @@ function checkLine(
     const call = findEnclosingCall(ll, open + 1);
     if (!call || call.openIdx !== open) continue;
     const close = call.closeIdx < 0 ? masked.length : call.closeIdx;
+    const esDodefault = checks.dodefaultArguments && call.callee.toLowerCase() === 'dodefault';
     const ctx = contextAt(ll, call.calleeStart);
+    const parts = splitTopLevel(masked, open + 1, close);
     // Primero los argumentos: si ninguno tiene un tipo inequívoco no hace falta resolver la llamada (lo caro).
-    const args = splitTopLevel(masked, open + 1, close).map((part) => {
+    const args = (checks.types ? parts : []).map((part) => {
       const raw = ll.code.substring(part.start, part.end);
       const text = raw.trim();
       const start = part.start + (raw.length - raw.trimStart().length);
@@ -172,10 +211,11 @@ function checkLine(
       const type = argumentType(text, whole, () => localsOf(ctx.member), ctx.position.line, isClass);
       return type ? { start, end, type } : undefined;
     });
-    if (!args.some((a) => a)) continue;
+    if (!esDodefault && !args.some((a) => a)) continue;
     const candidates = resolver.resolveCall(call, ctx);
     if (candidates.length !== 1) continue;
     if (call.chain && !resolver.resolveChainType(call.chain, ctx)) continue;
+    if (esDodefault) dodefaultArity(ll, parts, candidates[0], out);
     const params = candidates[0].decl.params;
     args.forEach((arg, i) => {
       const param = params[i];
@@ -188,7 +228,7 @@ function checkLine(
         // hoy. Hasta que la severidad sea configurable, el aviso no tiene que tapar los errores.
         severity: 'info',
         code: ARG_TYPE_MISMATCH,
-        message: `Tipo incorrecto: se esperaba ${param.type} y se recibió ${arg.type.label} (parámetro ${param.name} de ${candidates[0].decl.name}).`,
+        message: `Tipo incorrecto: el parámetro ${param.name} de ${symbolName(candidates[0].decl)} se declaró ${param.type} y recibe ${arg.type.label}.`,
       });
     });
   }

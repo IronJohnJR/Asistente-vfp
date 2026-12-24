@@ -2,7 +2,7 @@
   "name": "asistente-vfp",
   "displayName": "Asistente VFP",
   "description": "Navegación semántica, ayuda contextual y docstrings NOTE para Visual FoxPro (.prg).",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "juan-rossano",
   "author": "Juan Rossano",
   "icon": "images/icon.png",
@@ -121,6 +121,16 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Si un método no tiene `NOTE`, mostrar en el hover los comentarios `*`, `*!*` o `&&` que están justo encima."
+        },
+        "vfp.diagnostics.undeclaredVariables": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Avisar cuando un método asigna a una variable que no declaró. Solo se miran los nombres con la convención de Visual FoxPro (`lcTexto`, `tnValor`). Código `L1`."
+        },
+        "vfp.diagnostics.dodefaultArguments": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Advertir cuando un `dodefault()` pasa más argumentos que los que recibe el método del padre: pasar de más da error en tiempo de ejecución. Código `A1`."
         },
         "vfp.diagnostics.argumentTypes": {
           "type": "boolean",

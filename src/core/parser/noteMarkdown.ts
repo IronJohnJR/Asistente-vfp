@@ -6,7 +6,8 @@
 
 import { ClassDecl, DocInfo, MemberDecl, Param } from '../model';
 
-function paramText(p: Param): string {
+/** `nombre as Tipo of lib.prg`, el formato con el que se escribe un parámetro en una firma. */
+export function paramText(p: Param): string {
   let s = p.name;
   if (p.type) s += ` as ${p.type}`;
   if (p.lib) s += ` of ${p.lib}`;

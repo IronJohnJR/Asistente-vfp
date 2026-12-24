@@ -1,0 +1,116 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
+import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
+import { parsePrg } from '../src/core/parser/prgParser';
+import { readPrgSync, splitLines } from '../src/core/text/encoding';
+import { pathToUri } from '../src/core/uri';
+import { Resolver } from '../src/core/features/resolve';
+import { noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from '../src/core/features/noteDiagnostics';
+import { argumentDiagnostics } from '../src/core/features/argumentTypes';
+import { undeclaredVariableDiagnostics } from '../src/core/features/undeclaredVariables';
+import type { ParseDiagnostic } from '../src/core/model';
+import type { HostApi, VfpPlugin } from '../src/core/plugin';
+import { FIXTURES } from './helpers';
+
+const WS: LayerInfo = { id: 'ws', label: 'ws', priority: 0, role: 'source' };
+const index = new SymbolIndex();
+const resolver = new Resolver(index, () => [], () => ({}) as HostApi);
+const api = { plugins: () => [] as VfpPlugin[], index } as unknown as HostApi;
+/** Todas las reglas encendidas: el guardián tiene que ver todos los mensajes. */
+const NOTE: NoteSettings = { categories: ['Contrato', 'Gotcha'], requireCategory: true, checkAscii: true, requireOnPublicMethods: true };
+
+/** Un archivo del corpus: los fixtures tal cual, más unos pocos textos armados acá. */
+interface Caso {
+  uri: string;
+  text: string;
+}
+
+const corpus: Caso[] = [];
+
+function todosLosPrg(dir: string): string[] {
+  const out: string[] = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...todosLosPrg(p));
+    else if (/\.prg$/i.test(e.name)) out.push(p);
+  }
+  return out;
+}
+
+beforeAll(() => {
+  for (const p of todosLosPrg(FIXTURES)) {
+    const uri = pathToUri(p);
+    const text = readPrgSync(p);
+    corpus.push({ uri, text });
+    index.upsert({ uri, parsed: parsePrg(text, uri), layer: WS });
+  }
+  // D1 tampoco: todos los NOTE huérfanos de los fixtures están dentro de un cuerpo, así que son N4.
+  corpus.push({ uri: 'file:///c:/mensajes/Suelto.prg', text: 'NOTE\t[Contrato] Un NOTE que no documenta nada.\r\n\r\nlcSuelto = 1\r\n' });
+  // A1 no sale de ningún fixture: el marcador de Hija.prg es justamente para escribir el caso.
+  const hija = path.join(FIXTURES, 'herencia', 'Hija.prg');
+  corpus.push({
+    uri: pathToUri(hija),
+    text: readPrgSync(hija).replace(
+      '\t&& AQUI',
+      '\tfunction Armar( tcA as String, tnB as Integer, tlC as Boolean ) as Boolean\r\n\t\treturn dodefault( tcA, tnB, tlC )\r\n\tendfunc',
+    ),
+  });
+});
+
+/** Todos los diagnósticos que el núcleo sabe producir sobre un archivo. */
+function diagnosticosDe(c: Caso): ParseDiagnostic[] {
+  const parsed = parsePrg(c.text, c.uri);
+  const lines = splitLines(c.text);
+  return [
+    ...reclassifyNoteDiagnostics(parsed.diagnostics, parsed),
+    ...noteDiagnostics({ uri: c.uri, parsed, layer: WS }, lines, NOTE, index),
+    ...argumentDiagnostics(c.uri, c.text, parsed, index, resolver, WS, { types: true, dodefaultArguments: true }),
+    ...undeclaredVariableDiagnostics(c.uri, c.text, parsed, api),
+  ];
+}
+
+const todos = (): ParseDiagnostic[] => corpus.flatMap(diagnosticosDe);
+
+/**
+ * P2.5: el formato de los mensajes. Vale para los que ya están y para los que vengan: una regla nueva
+ * que no lo respete rompe acá, en lugar de llegar al panel de problemas escrita de otra manera.
+ */
+describe('P2.5: formato de los mensajes de diagnóstico', () => {
+  it('todos dicen `<Problema>: <detalle>.`', () => {
+    const d = todos();
+    expect(d.length).toBeGreaterThan(20);
+    for (const { code, message } of d) {
+      const partes = message.split(': ');
+      // Un solo corte: el que separa el problema del detalle.
+      expect(partes.length, `${code}: "${message}" tiene que tener un solo ": "`).toBe(2);
+      const [problema, detalle] = partes;
+      // El problema es una etiqueta corta, no una oración.
+      expect(problema.length, `${code}: el problema es muy largo`).toBeLessThanOrEqual(60);
+      expect(problema, `${code}: el problema no lleva punto`).not.toContain('.');
+      expect(problema.trim(), `${code}: el problema no va vacío`).not.toBe('');
+      // El detalle es una sola oración terminada en punto.
+      expect(detalle.endsWith('.'), `${code}: "${message}" no termina en punto`).toBe(true);
+      expect(/\.\s/.test(message), `${code}: "${message}" tiene más de una oración`).toBe(false);
+      // El código lo muestra el editor aparte.
+      expect(message, `${code}: el mensaje no nombra el código`).not.toContain(code);
+    }
+  });
+
+  it('el corpus cubre todas las reglas del núcleo', () => {
+    expect([...new Set(todos().map((d) => d.code))].sort()).toEqual([
+      'A1',
+      'D1',
+      'D2',
+      'L1',
+      'N0',
+      'N1',
+      'N2',
+      'N3',
+      'N4',
+      'N5',
+      'N6',
+      'argTypeMismatch',
+    ]);
+  });
+});

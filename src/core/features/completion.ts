@@ -14,14 +14,14 @@ import {
   InsertTextMode,
   MarkupKind,
 } from 'vscode-languageserver-types';
-import type { Rng } from '../model';
+import type { MemberDecl, Rng } from '../model';
 import { VFP_BASE_CLASS_NAMES } from '../model';
 import { PRIMITIVE_TYPES } from '../parser/prgParser';
-import { docToMarkdown, memberSignature } from '../parser/noteMarkdown';
+import { docToMarkdown, memberSignature, paramText } from '../parser/noteMarkdown';
 import type { MemberEntry } from '../index/symbolIndex';
 import type { HostApi, TemplateStyle } from '../plugin';
 import { uriToPath } from '../uri';
-import { chainBefore, stringCallContext, type CursorContext } from './resolve';
+import { chainBefore, findEnclosingCall, stringCallContext, type CursorContext } from './resolve';
 import { nativeFunction, nativeFunctionsWithPrefix, nativeSignature } from '../data/nativeFunctions';
 
 /** Tope por fuente que recorre el índice y tope total: el índice puede tener decenas de miles de clases. */
@@ -275,7 +275,88 @@ export function templateCompletion(ctx: CursorContext, s: CompletionSettings, ap
       documentation: { kind: MarkupKind.Markdown, value: '```foxpro\n' + preview + '\n```' },
     });
   }
+  // Los overrides van después: primero lo que el núcleo ofrece siempre, después lo que depende de la jerarquía.
+  if (where.inClass) {
+    items.push(...overrideCompletion(ctx, api, { typed, indent, filterIndent: m[1], range, separator: style.separator }));
+  }
   return items.length ? items : undefined;
+}
+
+/** Palabras que ofrecen los overrides. Las mismas que las plantillas de método, sin `funcnote`. */
+const OVERRIDE_KEYWORDS = ['function', 'procedure', 'protected', 'hidden'];
+
+/** Los accesores no se ofrecen para sobrescribir: se escriben con su propiedad, no sueltos. */
+const ACCESSOR_RE = /_(access|assign)$/i;
+
+/** Etiqueta del override: `Metodo( tcA, tnB ) as Tipo`, solo con los nombres de los parámetros. */
+function overrideLabel(m: MemberDecl): string {
+  const params = m.params.length ? `( ${m.params.map((p) => p.name).join(', ')} )` : '()';
+  return `${m.name}${params}${m.returnType ? ` as ${m.returnType}` : ''}`;
+}
+
+/**
+ * Cuerpo del override, sin indentar: la firma del padre tal cual y la llamada a `dodefault()` con sus
+ * parámetros, como placeholder para borrarla de una tecla. Sin retorno (o `as Void`) no lleva la local.
+ */
+function overrideLines(m: MemberDecl, separator: string): string[] {
+  const proc = /^proc/i.test(m.keyword ?? '');
+  const vis = m.visibility === 'protected' ? 'protected ' : '';
+  const params = m.params.length ? `( ${m.params.map(paramText).join(', ')} )` : '()';
+  const ret = m.returnType ? ` as ${m.returnType}${m.returnLib ? ` of ${m.returnLib}` : ''}` : '';
+  const args = m.params.length ? ` ${m.params.map((p) => p.name).join(', ')} ` : '';
+  const call = `\${1:dodefault(${args})}`;
+  const body =
+    m.returnType && !/^void$/i.test(m.returnType)
+      ? ['\tlocal llRetorno', `\tllRetorno = ${call}`, '\t$0', '\treturn llRetorno']
+      : [`\t${call}`, '\t$0'];
+  return [...(separator ? [separator] : []), `${vis}${proc ? 'procedure' : 'function'} ${m.name}${params}${ret}`, ...body, proc ? 'endproc' : 'endfunc'];
+}
+
+/**
+ * Métodos de los ancestros que la clase todavía no sobrescribe, para ofrecerlos junto a las plantillas.
+ * El padre directo primero y, dentro de cada ancestro, alfabético; el nivel va en el `sortText` con dos
+ * dígitos, porque la cadena admite hasta 64. No se ofrecen los `hidden` (no se pueden sobrescribir desde
+ * la hija), los accesores ni los que ya están definidos más abajo en la cadena. La doc —el `NOTE` del
+ * padre— la trae `completionItem/resolve`: armarla acá costaría una vez por ítem de la lista.
+ */
+function overrideCompletion(
+  ctx: CursorContext,
+  api: HostApi,
+  o: { typed: string; indent: string; filterIndent: string; range: Rng; separator: string },
+): CompletionItem[] {
+  const cls = ctx.cls;
+  const kw = OVERRIDE_KEYWORDS.find((k) => k.startsWith(o.typed));
+  if (!cls || !kw) return [];
+  const items: CompletionItem[] = [];
+  const seen = new Set(cls.decl.members.map((m) => m.name.toLowerCase()));
+  api.index.ancestors(cls).forEach((anc, i) => {
+    const level = String(i + 1).padStart(2, '0');
+    const detail = [`override de ${anc.decl.name}`];
+    if (anc.layer.id !== cls.layer.id) detail.push(anc.layer.label);
+    if (anc.decl.fileType === 'vcx') detail.push('VCX');
+    const heredables = anc.decl.members
+      .filter((m) => m.kind === 'method' && m.visibility !== 'hidden' && !ACCESSOR_RE.test(m.name) && !seen.has(m.name.toLowerCase()))
+      .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    for (const m of heredables) {
+      seen.add(m.name.toLowerCase());
+      const newText = overrideLines(m, o.separator)
+        .map((l) => (l === '' ? '' : o.indent + l))
+        .join('\n');
+      items.push({
+        label: overrideLabel(m),
+        kind: CompletionItemKind.Method,
+        detail: detail.join(' · '),
+        // Lo escrito incluye la indentación de la línea: el filtro compara contra el rango completo.
+        filterText: o.filterIndent + kw,
+        sortText: `1_${level}_${m.name.toLowerCase()}`,
+        insertTextFormat: InsertTextFormat.Snippet,
+        insertTextMode: InsertTextMode.asIs,
+        textEdit: { range: o.range, newText },
+        data: { k: 'member', name: m.name, cls: anc.decl.name } satisfies ResolveData,
+      });
+    }
+  });
+  return items;
 }
 
 const DEFINE_RE = /^\s*(define\s+class|add\s+object)\b/i;
@@ -485,6 +566,37 @@ export function identifierCompletion(ctx: CursorContext, api: HostApi): Completi
   return { isIncomplete: truncated || !lower, items };
 }
 
+/**
+ * Argumentos de `dodefault(`: los parámetros del método que se está escribiendo, recortados a los que
+ * recibe el del padre. Pasar de más da error en tiempo de ejecución; de menos es válido —los que faltan
+ * llegan como `.F.`—, así que si el padre recibe más se pasan todos los de la hija. Va preseleccionado y
+ * primero: dentro de un override es casi siempre lo que se quiere escribir. Solo en el primer argumento,
+ * porque el ítem inserta la lista entera. La resolución del padre es la de `resolveCall`, la misma que usa
+ * la ayuda de parámetros, así que las dos muestran el mismo método.
+ */
+export function dodefaultArgsCompletion(ctx: CursorContext, api: HostApi): CompletionItem | undefined {
+  const ll = ctx.ll;
+  if (!ll || ctx.offset < 0 || !ctx.cls || !ctx.member?.params.length) return undefined;
+  const call = findEnclosingCall(ll, ctx.offset);
+  if (!call || call.argIndex !== 0 || call.callee.toLowerCase() !== 'dodefault') return undefined;
+  const parent = api.resolver.resolveCall(call, ctx)[0];
+  if (!parent?.decl.params.length) return undefined;
+  const label = ctx.member.params
+    .slice(0, parent.decl.params.length)
+    .map((p) => p.name)
+    .join(', ');
+  const owner = parent.owner ? `${parent.owner.decl.name}.` : '';
+  const range = completionWord(ctx)?.range ?? { start: ctx.position, end: ctx.position };
+  return {
+    label,
+    kind: CompletionItemKind.Snippet,
+    detail: `argumentos para ${owner}${parent.decl.name}`,
+    sortText: '0_dodefault',
+    preselect: true,
+    textEdit: { range, newText: label },
+  };
+}
+
 /** `completionItem/resolve`: la doc (`NOTE`) se arma recién para el ítem que el usuario mira. */
 export function resolveCompletionItem(item: CompletionItem, api: HostApi): CompletionItem {
   const d = item.data as ResolveData | undefined;
@@ -534,11 +646,12 @@ export function completion(ctx: CursorContext, s: CompletionSettings, api: HostA
   }
   const members = memberCompletion(ctx, api);
   if (members) return { isIncomplete: false, items: members };
+  const dodefault = dodefaultArgsCompletion(ctx, api);
   const ident = identifierCompletion(ctx, api);
   // Plantillas por palabra: incompletas para que se recalculen al seguir escribiendo (eligen la palabra clave).
   const templates = templateCompletion(ctx, s, api);
   return {
     isIncomplete: !!ident?.isIncomplete || !!templates,
-    items: [...(templates ?? []), ...(ident?.items ?? [])],
+    items: [...(dodefault ? [dodefault] : []), ...(templates ?? []), ...(ident?.items ?? [])],
   };
 }

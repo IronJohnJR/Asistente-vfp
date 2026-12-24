@@ -6,6 +6,18 @@
 
 import { CodeAction, CodeActionKind, Diagnostic, DiagnosticSeverity, DiagnosticTag, TextEdit } from 'vscode-languageserver-types';
 import { ParseDiagnostic } from '../model';
+import type { AddLocalData } from './undeclaredVariables';
+
+/**
+ * Cómo se escribe un mensaje de diagnóstico (P2.5): **`<Problema>: <detalle>.`** El problema es una
+ * etiqueta nominal corta, no una oración; el detalle es una sola oración terminada en punto; los símbolos
+ * van como `Clase.Metodo` y los literales entre comillas. El código no se nombra: el editor lo muestra
+ * aparte. `test/mensajes.test.ts` lo verifica en todos los mensajes que producen los fixtures.
+ */
+/** `Clase.Metodo`, o solo el nombre si la declaración no está dentro de una clase. */
+export function symbolName(decl: { name: string; className?: string }): string {
+  return decl.className ? `${decl.className}.${decl.name}` : decl.name;
+}
 
 export const DIAGNOSTIC_SOURCE = 'Asistente VFP';
 
@@ -47,5 +59,24 @@ export function removeSemicolonFix(uri: string, diagnostic: Diagnostic, lineText
         [uri]: [TextEdit.del({ start: { line: data.line, character: start }, end: { line: data.line, character: end } })],
       },
     },
+  };
+}
+
+/** Quick fix de L1: declarar la variable como `local` en el método. */
+export function addLocalFix(uri: string, diagnostic: Diagnostic, eol = '\n'): CodeAction | undefined {
+  const data = diagnostic.data as AddLocalData | undefined;
+  if (data?.kind !== 'addLocal') return undefined;
+  const edit = data.append
+    ? TextEdit.insert(data.append, `, ${data.name}`)
+    : data.insert
+      ? TextEdit.insert({ line: data.insert.line, character: 0 }, `${data.insert.indent}local ${data.name}${eol}`)
+      : undefined;
+  if (!edit) return undefined;
+  return {
+    title: `Declarar ${data.name} como local`,
+    kind: CodeActionKind.QuickFix,
+    diagnostics: [diagnostic],
+    isPreferred: true,
+    edit: { changes: { [uri]: [edit] } },
   };
 }

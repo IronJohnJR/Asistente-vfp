@@ -6,6 +6,9 @@ import { scanRoots } from '../src/core/index/workspaceScanner';
 import { buildCursorContext, Resolver } from '../src/core/features/resolve';
 import { semanticTokens } from '../src/core/features/semanticTokens';
 import { foldingRanges } from '../src/core/features/folding';
+import { completion, templateCompletion } from '../src/core/features/completion';
+import { argumentDiagnostics, DODEFAULT_ARITY } from '../src/core/features/argumentTypes';
+import { undeclaredVariableDiagnostics } from '../src/core/features/undeclaredVariables';
 import { parsePrg } from '../src/core/parser/prgParser';
 import { readPrgSync } from '../src/core/text/encoding';
 import { pathToUri } from '../src/core/uri';
@@ -128,6 +131,194 @@ describe.skipIf(!root)('bench', () => {
     }
     console.log(`peor caso: ${peor} ms (presupuesto al escribir: 100 ms)`);
     expect(peor).toBeLessThanOrEqual(100);
+    expect(archivos.length).toBeGreaterThan(0);
+  }, 600_000);
+
+  /**
+   * P2.1: los overrides se arman en cada tecla mientras se escribe `function` dentro de una clase, así
+   * que entran en el presupuesto de «al escribir» (100 ms). Se miden las clases con más métodos
+   * heredados del repo, que son el peor caso: la cadena de ancestros ya está en memoria, pero el texto
+   * de cada snippet se arma acá.
+   */
+  it('overrides al escribir function en las clases con más métodos heredados', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+    const api = { index, resolver: new Resolver(index, () => [], () => api), plugins: () => [] } as unknown as HostApi;
+
+    const clases = index
+      .classNames()
+      .map((n) => index.getClass(n)!)
+      .filter((c) => c?.decl.parent)
+      .map((c) => ({ c, heredados: index.ancestors(c).reduce((n, a) => n + a.decl.members.length, 0) }))
+      .sort((a, b) => b.heredados - a.heredados)
+      .slice(0, 5);
+
+    let peor = 0;
+    for (const { c, heredados } of clases) {
+      const text = readPrgSync(decodeURIComponent((c.fileUri ?? c.decl.uri).replace(/^file:\/\/\//, '')));
+      // Se escribe `fun` en la línea siguiente al `define class`, que es donde el editor pide la lista.
+      const lineas = text.split(/\r\n|\n|\r/);
+      lineas.splice(c.decl.range.start.line + 1, 0, '\tfun');
+      const conTexto = lineas.join('\r\n');
+      const parsed = parsePrg(conTexto, c.decl.uri);
+      const pos = { line: c.decl.range.start.line + 1, character: 4 };
+      // Se mide la request entera: armar el contexto y la lista.
+      const t0 = Date.now();
+      const ctx = buildCursorContext(c.decl.uri, conTexto, parsed, pos, index, LAYER);
+      const items = templateCompletion(ctx, { noteCategories: [] }, api) ?? [];
+      const ms = Date.now() - t0;
+      peor = Math.max(peor, ms);
+      console.log(`${c.decl.name}  ${heredados} miembros heredados  ${ms} ms  (${items.length} ítems)`);
+    }
+    console.log(`peor caso: ${peor} ms (presupuesto al escribir: 100 ms)`);
+    expect(peor).toBeLessThanOrEqual(100);
+    expect(clases.length).toBeGreaterThan(0);
+  }, 600_000);
+
+  /**
+   * P2.2: la completion de argumentos de `dodefault(` se evalúa en cada pedido de completion, así que
+   * lo que hay que medir es la request entera (`completion`), no solo el ítem. Se buscan los archivos
+   * más grandes que de verdad llaman a `dodefault(` y se pide la lista con el cursor adentro.
+   */
+  it('completion dentro de un dodefault( en los archivos más grandes que lo usan', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+    const api = { index, resolver: new Resolver(index, () => [], () => api), plugins: () => [] } as unknown as HostApi;
+
+    const candidatos = [...index.allFiles()]
+      .map((f) => {
+        const p = decodeURIComponent(f.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' '));
+        let size = 0;
+        try {
+          size = fs.statSync(p).size;
+        } catch {
+          /* fuera del disco: se saltea */
+        }
+        return { uri: f.uri, path: p, size };
+      })
+      .filter((f) => f.size > 0 && f.size <= SCAN.maxFileSizeKB * 1024)
+      .sort((a, b) => b.size - a.size);
+
+    let peor = 0;
+    let medidos = 0;
+    for (const f of candidatos) {
+      if (medidos >= 5) break;
+      const text = readPrgSync(f.path);
+      // Parsear es lo caro: se saltean antes los archivos que no llaman a dodefault.
+      if (!/\bdodefault\s*\(/i.test(text)) continue;
+      const lineas = text.split(/\r\n|\n|\r/);
+      const parsed = parsePrg(text, f.uri);
+      for (let linea = 0; linea < lineas.length && medidos < 5; linea++) {
+        const col = lineas[linea].toLowerCase().indexOf('dodefault(');
+        if (col < 0 || /^\s*[*&]/.test(lineas[linea])) continue;
+        // Se mide la request entera: armar el contexto y la lista.
+        const t0 = Date.now();
+        const ctx = buildCursorContext(f.uri, text, parsed, { line: linea, character: col + 'dodefault('.length }, index, LAYER);
+        const lista = completion(ctx, { noteCategories: [] }, api);
+        const ms = Date.now() - t0;
+        // Solo cuenta el archivo si el ítem salió: con un método sin parámetros se corta antes y no se mide nada.
+        if (lista.items[0]?.sortText !== '0_dodefault') continue;
+        medidos++;
+        peor = Math.max(peor, ms);
+        console.log(`${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  completion en dodefault( ${ms} ms  (${lista.items.length} ítems, primero: ${lista.items[0].label})`);
+      }
+    }
+    console.log(`peor caso: ${peor} ms (presupuesto al escribir: 100 ms)`);
+    expect(peor).toBeLessThanOrEqual(100);
+    expect(medidos).toBeGreaterThan(0);
+  }, 600_000);
+
+  /**
+   * P2.3: A1 va en el mismo recorrido que H5, pero obliga a resolver todos los `dodefault(` aunque ningún
+   * argumento tenga tipo inequívoco, que antes se salteaba. Entra en el presupuesto de diagnósticos al
+   * editar (300 ms con el debounce actual). Se miden los archivos más grandes que el servidor analiza.
+   */
+  it('diagnósticos de argumentos (H5 + A1) en los archivos más grandes', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+    const resolver = new Resolver(index, () => [], () => ({}) as HostApi);
+
+    const archivos = [...index.allFiles()]
+      .map((f) => {
+        const p = decodeURIComponent(f.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' '));
+        let size = 0;
+        try {
+          size = fs.statSync(p).size;
+        } catch {
+          /* fuera del disco: se saltea */
+        }
+        return { uri: f.uri, path: p, size };
+      })
+      .filter((f) => f.size > 0 && f.size <= SCAN.maxFileSizeKB * 1024)
+      .sort((a, b) => b.size - a.size)
+      .slice(0, 5);
+
+    let peor = 0;
+    for (const f of archivos) {
+      const text = readPrgSync(f.path);
+      const parsed = parsePrg(text, f.uri);
+      const t0 = Date.now();
+      const d = argumentDiagnostics(f.uri, text, parsed, index, resolver, LAYER, { types: true, dodefaultArguments: true });
+      const ms = Date.now() - t0;
+      peor = Math.max(peor, ms);
+      const a1 = d.filter((x) => x.code === DODEFAULT_ARITY).length;
+      console.log(`${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  argumentos ${ms} ms  (${d.length} avisos, ${a1} de A1)`);
+    }
+    console.log(`peor caso: ${peor} ms (presupuesto de diagnósticos al editar: 300 ms)`);
+    expect(peor).toBeLessThanOrEqual(300);
+    expect(archivos.length).toBeGreaterThan(0);
+  }, 600_000);
+
+  /**
+   * P2.4: L1 no resuelve llamadas, así que el costo es el del recorrido. Además del tiempo se
+   * cuentan los avisos de todo el repo: es el número que dice si la regla se puede dejar encendida.
+   */
+  it('variables no declaradas (L1) en los archivos más grandes, y cuántas salen en todo el repo', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+    const api = { plugins: () => [], index } as unknown as HostApi;
+
+    const archivos = [...index.allFiles()]
+      .map((f) => {
+        const p = decodeURIComponent(f.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' '));
+        let size = 0;
+        try {
+          size = fs.statSync(p).size;
+        } catch {
+          /* fuera del disco: se saltea */
+        }
+        return { uri: f.uri, path: p, size };
+      })
+      .filter((f) => f.size > 0 && f.size <= SCAN.maxFileSizeKB * 1024)
+      .sort((a, b) => b.size - a.size);
+
+    let peor = 0;
+    for (const f of archivos.slice(0, 5)) {
+      const text = readPrgSync(f.path);
+      const parsed = parsePrg(text, f.uri);
+      const t0 = Date.now();
+      const d = undeclaredVariableDiagnostics(f.uri, text, parsed, api);
+      const ms = Date.now() - t0;
+      peor = Math.max(peor, ms);
+      console.log(`${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  L1 ${ms} ms  (${d.length} avisos)`);
+    }
+    console.log(`peor caso: ${peor} ms (presupuesto de diagnósticos al editar: 300 ms)`);
+    expect(peor).toBeLessThanOrEqual(300);
+
+    let avisos = 0;
+    let conAviso = 0;
+    for (const f of archivos) {
+      let d;
+      try {
+        const text = readPrgSync(f.path);
+        d = undeclaredVariableDiagnostics(f.uri, text, parsePrg(text, f.uri), api);
+      } catch {
+        continue;
+      }
+      avisos += d.length;
+      if (d.length) conAviso++;
+    }
+    console.log(`L1 en todo el repo: ${avisos} avisos en ${conAviso} de ${archivos.length} archivos`);
     expect(archivos.length).toBeGreaterThan(0);
   }, 600_000);
 });

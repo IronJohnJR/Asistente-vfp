@@ -9,6 +9,7 @@ import { pathToUri } from '../src/core/uri';
 import { buildCursorContext, Resolver } from '../src/core/features/resolve';
 import {
   completion,
+  dodefaultArgsCompletion,
   identifierCompletion,
   memberCompletion,
   resolveCompletionItem,
@@ -50,6 +51,7 @@ function load(dir: string, layer: LayerInfo): void {
 beforeAll(() => {
   load('base', WS);
   load('misc', MISC);
+  load('herencia', WS);
   load('productoA', DOWN('productoA', 0));
   load('productoB', DOWN('productoB', 1));
   load('productoC', DOWN('productoC', 2));
@@ -261,6 +263,160 @@ describe('plantillas al escribir', () => {
 
   it('nada dentro de un `#if .f.`', () => {
     expect(plantillas(COMBO, '\t\tlocal this as ComboListaDinamica of ComboListaDinamica.prg', '\t\tfun|')).toBeUndefined();
+  });
+});
+
+describe('P2.1: overrides al escribir function', () => {
+  const HIJA = 'herencia/Hija.prg';
+  /** Escribe `src` (con `|` en el cursor) en lugar de `buscado` y devuelve los ítems. */
+  const overrides = (rel: string, buscado: string, src: string) => {
+    const original = texts.get(rel)!;
+    const conMarca = original.replace(buscado, src);
+    if (conMarca === original) throw new Error('No se encontró ' + buscado);
+    const text = conMarca.replace('|', '');
+    const uri = pathToUri(path.join(FIXTURES, rel));
+    const ctx = buildCursorContext(uri, text, parsePrg(text, uri), posOf(conMarca, '|'), index, WS);
+    return templateCompletion(ctx, SIN_CATEGORIAS, api) ?? [];
+  };
+  const soloOverrides = (items: CompletionItem[]) => items.filter((i) => i.sortText!.startsWith('1_'));
+
+  it('ofrece los métodos de los ancestros: el padre directo primero y alfabético dentro de cada nivel', () => {
+    const items = overrides(HIJA, '&& AQUI', 'fun|');
+    expect(labels(soloOverrides(items))).toEqual([
+      'Guardar( toItem, tlForzar ) as Integer',
+      'Validar() as Boolean',
+      'Armar( tcModo, tnVeces ) as Boolean',
+      'Avisar( tcTexto )',
+      'Preparar( tcModo ) as String',
+      'Refrescar() as Void',
+    ]);
+    expect(soloOverrides(items).map((i) => i.sortText)).toEqual([
+      '1_01_guardar',
+      '1_01_validar',
+      '1_02_armar',
+      '1_02_avisar',
+      '1_02_preparar',
+      '1_02_refrescar',
+    ]);
+    // Las plantillas del núcleo van antes, en su banda 0_.
+    const plantillas = items.filter((i) => i.sortText!.startsWith('0_'));
+    expect(plantillas.length).toBeGreaterThan(0);
+    expect(items.findIndex((i) => i.sortText!.startsWith('1_'))).toBe(plantillas.length);
+  });
+
+  it('no ofrece los hidden del ancestro, los accesores ni los que la clase ya define', () => {
+    const nombres = labels(soloOverrides(overrides(HIJA, '&& AQUI', 'fun|')));
+    expect(nombres.some((l) => l.startsWith('Secreta'))).toBe(false);
+    expect(nombres.some((l) => l.startsWith('oCache_Access'))).toBe(false);
+    expect(nombres.some((l) => l.startsWith('Cerrar'))).toBe(false);
+  });
+
+  it('un método que está en varios ancestros se ofrece una vez, el del más cercano', () => {
+    const validar = soloOverrides(overrides(HIJA, '&& AQUI', 'fun|')).filter((i) => i.label.startsWith('Validar'));
+    expect(validar).toHaveLength(1);
+    expect(validar[0].detail).toBe('override de Madre');
+  });
+
+  it('inserta la firma del padre con el dodefault() de sus parámetros como placeholder', () => {
+    const items = overrides(HIJA, '&& AQUI', 'fun|');
+    expect(nuevoTexto(items, 'Armar( tcModo, tnVeces ) as Boolean')).toBe(
+      '\tfunction Armar( tcModo as String, tnVeces as Integer ) as Boolean\n' +
+        '\t\tlocal llRetorno\n' +
+        '\t\tllRetorno = ${1:dodefault( tcModo, tnVeces )}\n' +
+        '\t\t$0\n' +
+        '\t\treturn llRetorno\n' +
+        '\tendfunc',
+    );
+    // El modificador del padre se conserva.
+    expect(nuevoTexto(items, 'Preparar( tcModo ) as String')).toMatch(/^\tprotected function Preparar\( tcModo as String \) as String\n/);
+  });
+
+  it('sin retorno (o as Void) no pone la local, y un procedure cierra con endproc', () => {
+    const items = overrides(HIJA, '&& AQUI', 'fun|');
+    expect(nuevoTexto(items, 'Refrescar() as Void')).toBe('\tfunction Refrescar() as Void\n\t\t${1:dodefault()}\n\t\t$0\n\tendfunc');
+    expect(nuevoTexto(items, 'Avisar( tcTexto )')).toBe('\tprocedure Avisar( tcTexto as String )\n\t\t${1:dodefault( tcTexto )}\n\t\t$0\n\tendproc');
+  });
+
+  it('la doc es el NOTE del padre y llega recién en el resolve', () => {
+    const item = overrides(HIJA, '&& AQUI', 'fun|').find((i) => i.label.startsWith('Armar'))!;
+    expect(item.documentation).toBeUndefined();
+    const doc = resolveCompletionItem(item, api).documentation as { value: string };
+    expect(doc.value).toContain('Arma el contenido');
+    expect(doc.value).toContain('Abuela');
+  });
+
+  it('el detalle dice de qué ancestro viene y, si es de otra capa, cuál', () => {
+    const sub = 'productoA/ProductoA_ColaboradorListaDinamica.prg';
+    const items = soloOverrides(overrides(sub, 'local lcRetorno as String', 'fun|'));
+    expect(labels(items)).toEqual([
+      'ExisteDefinicion( tcEntidad, tcAtributo ) as Boolean',
+      'ObtenerClave( tcEntidad, tcAtributo ) as String',
+      'ObtenerColeccion( tcEntidad, tcAtributo, tlListado ) as appcoleccion',
+    ]);
+    expect(items[0].detail).toBe('override de ColaboradorListaDinamica · base');
+  });
+
+  it('fuera de una clase y dentro de un `#if .f.` no se ofrece ninguno', () => {
+    expect(soloOverrides(overrides('misc/Firmas.prg', 'function Bar( a, b )', 'fun|'))).toEqual([]);
+    expect(overrides(HIJA, '\t\tlocal this as Hija of Hija.prg', '\t\tfun|')).toEqual([]);
+  });
+
+  it('el separador y la sangría los pone el plugin, igual que en las plantillas', () => {
+    plugins = [{ id: 'prueba', templateStyle: () => ({ separator: '*===', indent: '  ' }) }];
+    try {
+      const items = overrides(HIJA, '&& AQUI', 'fun|');
+      expect(nuevoTexto(items, 'Refrescar() as Void')).toBe('  *===\n  function Refrescar() as Void\n  \t${1:dodefault()}\n  \t$0\n  endfunc');
+    } finally {
+      plugins = [];
+    }
+  });
+});
+
+describe('P2.2: argumentos de dodefault(', () => {
+  const HIJA = 'herencia/Hija.prg';
+  /** Escribe un método entero dentro de la clase Hija, con `|` en el cursor. */
+  const enHija = (metodo: string) => {
+    const conMarca = texts.get(HIJA)!.replace('\t&& AQUI', metodo);
+    const text = conMarca.replace('|', '');
+    const uri = pathToUri(path.join(FIXTURES, HIJA));
+    return buildCursorContext(uri, text, parsePrg(text, uri), posOf(conMarca, '|'), index, WS);
+  };
+  const arg = (metodo: string) => dodefaultArgsCompletion(enHija(metodo), api);
+  const ARMAR = '\tfunction Armar( tcA as String, tnB as Integer ) as Boolean\n\t\treturn dodefault( |)\n\tendfunc';
+
+  it('ofrece los parámetros de la hija recortados a los que recibe el padre', () => {
+    // Abuela.Armar( tcModo, tnVeces ) recibe dos.
+    expect(arg(ARMAR)?.label).toBe('tcA, tnB');
+    expect(arg('\tfunction Armar( tcA as String ) as Boolean\n\t\treturn dodefault( |)\n\tendfunc')?.label).toBe('tcA');
+    // Abuela.Preparar( tcModo ) recibe uno: los de más no se pasan, que en runtime es un error.
+    expect(arg('\tprotected function Preparar( tcA as String, tnB as Integer, tlC as Boolean ) as String\n\t\treturn dodefault( |)\n\tendfunc')?.label).toBe('tcA');
+  });
+
+  it('va primero en la lista y preseleccionado, con el método del padre en el detalle', () => {
+    const lista = completion(enHija(ARMAR), SIN_CATEGORIAS, api);
+    expect(lista.items[0].label).toBe('tcA, tnB');
+    expect(lista.items[0].preselect).toBe(true);
+    expect(lista.items[0].detail).toBe('argumentos para Abuela.Armar');
+    expect((lista.items[0].textEdit as { newText: string }).newText).toBe('tcA, tnB');
+    // El resto de la completion sigue estando.
+    expect(labels(lista.items)).toContain('tcA');
+  });
+
+  it('no se ofrece si la hija no recibe parámetros, si el padre no recibe ninguno o si el padre no lo define', () => {
+    expect(arg('\tfunction Armar() as Boolean\n\t\treturn dodefault( |)\n\tendfunc')).toBeUndefined();
+    // Abuela.Refrescar() no recibe nada.
+    expect(arg('\tfunction Refrescar( tcA as String ) as Void\n\t\tdodefault( |)\n\tendfunc')).toBeUndefined();
+    expect(arg('\tfunction Inventado( tcA as String ) as Void\n\t\tdodefault( |)\n\tendfunc')).toBeUndefined();
+  });
+
+  it('solo en el primer argumento, y nunca en un procedimiento suelto', () => {
+    expect(arg('\tfunction Armar( tcA as String, tnB as Integer ) as Boolean\n\t\treturn dodefault( tcA, |)\n\tendfunc')).toBeUndefined();
+    const rel = 'misc/Firmas.prg';
+    const conMarca = texts.get(rel)!.replace('return tcA + tcB + tcC', 'return dodefault( |)');
+    const text = conMarca.replace('|', '');
+    const uri = pathToUri(path.join(FIXTURES, rel));
+    const ctx = buildCursorContext(uri, text, parsePrg(text, uri), posOf(conMarca, '|'), index, WS);
+    expect(dodefaultArgsCompletion(ctx, api)).toBeUndefined();
   });
 });
 

@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.3.1 — 24/12/2026
+
+Versión de **herencia**: todo lo que se agrega vive en la relación entre una clase y sus ancestros.
+
+### Ayuda al escribir
+
+- **Overrides al escribir `function`**: dentro de una clase con ancestros, al escribir `function`,
+  `procedure`, `protected` o `hidden` se ofrecen además los métodos heredados que todavía no se
+  sobrescriben, el padre directo primero y alfabéticos dentro de cada ancestro. Se insertan con la firma
+  del padre tal cual —modificador, nombres y `AS` de los parámetros, tipo de retorno— y con el
+  `dodefault()` ya armado, como placeholder para borrarlo de una tecla.
+- **Argumentos de `dodefault(`**: dentro de un `dodefault(` de un método sobrescrito, el primer ítem de la
+  completion —preseleccionado— son los parámetros del método que se está escribiendo, recortados a los que
+  recibe el del padre.
+
+### Diagnósticos
+
+- **A1** (advertencia): un `dodefault( a, b, c )` que le pasa al método del padre más argumentos que los
+  que recibe. Pasar de más da error en tiempo de ejecución; de menos es válido.
+- **L1** (información): un método que asigna a una variable que no declaró, con el quick fix **Declarar
+  `x` como local**. En VFP eso no es un error —la variable se crea como `PRIVATE`—, y por eso un nombre mal
+  escrito no falla: crea otra variable. Solo mira los nombres con la convención de VFP (`lcTexto`,
+  `tnValor`) y nunca un archivo que nadie edita a mano.
+- **Mensajes parejos**: todos los diagnósticos dicen ahora `<Problema>: <detalle>.` —una etiqueta corta del
+  problema, una sola oración de detalle, los símbolos como `Clase.Metodo` y los literales entre comillas—.
+  Cambia el texto de D1, D2, N0–N6 y `argTypeMismatch`; ningún código ni severidad cambia.
+
+### Configuración
+
+Dos claves nuevas: `vfp.diagnostics.dodefaultArguments` y `vfp.diagnostics.undeclaredVariables`, las dos
+encendidas por defecto.
+
 ## 0.3.0 — 24/12/2026
 
 Primera versión que se distribuye, para pruebas. Es la versión **genérica**: sirve para cualquier

@@ -31,6 +31,8 @@ export * from './features/signatureHelp';
 export * from './features/navigation';
 export * from './features/documentLinks';
 export * from './features/diagnostics';
+export * from './features/noteDiagnostics';
+export * from './features/noteEditor';
 export * from './features/argumentTypes';
 export * from './features/semanticTokens';
 export * from './trace';

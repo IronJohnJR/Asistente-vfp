@@ -6,6 +6,7 @@ import { scanRoots } from '../src/core/index/workspaceScanner';
 import { buildCursorContext, Resolver } from '../src/core/features/resolve';
 import { semanticTokens } from '../src/core/features/semanticTokens';
 import { foldingRanges } from '../src/core/features/folding';
+import { templateCompletion } from '../src/core/features/completion';
 import { parsePrg } from '../src/core/parser/prgParser';
 import { readPrgSync } from '../src/core/text/encoding';
 import { pathToUri } from '../src/core/uri';
@@ -129,5 +130,46 @@ describe.skipIf(!root)('bench', () => {
     console.log(`peor caso: ${peor} ms (presupuesto al escribir: 100 ms)`);
     expect(peor).toBeLessThanOrEqual(100);
     expect(archivos.length).toBeGreaterThan(0);
+  }, 600_000);
+
+  /**
+   * P2.1: los overrides se arman en cada tecla mientras se escribe `function` dentro de una clase, así
+   * que entran en el presupuesto de «al escribir» (100 ms). Se miden las clases con más métodos
+   * heredados del repo, que son el peor caso: la cadena de ancestros ya está en memoria, pero el texto
+   * de cada snippet se arma acá.
+   */
+  it('overrides al escribir function en las clases con más métodos heredados', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+    const api = { index, resolver: new Resolver(index, () => [], () => api), plugins: () => [] } as unknown as HostApi;
+
+    const clases = index
+      .classNames()
+      .map((n) => index.getClass(n)!)
+      .filter((c) => c?.decl.parent)
+      .map((c) => ({ c, heredados: index.ancestors(c).reduce((n, a) => n + a.decl.members.length, 0) }))
+      .sort((a, b) => b.heredados - a.heredados)
+      .slice(0, 5);
+
+    let peor = 0;
+    for (const { c, heredados } of clases) {
+      const text = readPrgSync(decodeURIComponent((c.fileUri ?? c.decl.uri).replace(/^file:\/\/\//, '')));
+      // Se escribe `fun` en la línea siguiente al `define class`, que es donde el editor pide la lista.
+      const lineas = text.split(/\r\n|\n|\r/);
+      lineas.splice(c.decl.range.start.line + 1, 0, '\tfun');
+      const conTexto = lineas.join('\r\n');
+      const parsed = parsePrg(conTexto, c.decl.uri);
+      const pos = { line: c.decl.range.start.line + 1, character: 4 };
+      // Se mide la request entera: armar el contexto y la lista.
+      const t0 = Date.now();
+      const ctx = buildCursorContext(c.decl.uri, conTexto, parsed, pos, index, LAYER);
+      const items = templateCompletion(ctx, { noteCategories: [] }, api) ?? [];
+      const ms = Date.now() - t0;
+      peor = Math.max(peor, ms);
+      console.log(`${c.decl.name}  ${heredados} miembros heredados  ${ms} ms  (${items.length} ítems)`);
+    }
+    console.log(`peor caso: ${peor} ms (presupuesto al escribir: 100 ms)`);
+    expect(peor).toBeLessThanOrEqual(100);
+    expect(clases.length).toBeGreaterThan(0);
   }, 600_000);
 });

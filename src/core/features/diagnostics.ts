@@ -6,6 +6,7 @@
 
 import { CodeAction, CodeActionKind, Diagnostic, DiagnosticSeverity, DiagnosticTag, TextEdit } from 'vscode-languageserver-types';
 import { ParseDiagnostic } from '../model';
+import type { AddLocalData } from './undeclaredVariables';
 
 export const DIAGNOSTIC_SOURCE = 'Asistente VFP';
 
@@ -47,5 +48,24 @@ export function removeSemicolonFix(uri: string, diagnostic: Diagnostic, lineText
         [uri]: [TextEdit.del({ start: { line: data.line, character: start }, end: { line: data.line, character: end } })],
       },
     },
+  };
+}
+
+/** Quick fix de L1: declarar la variable como `local` en el método. */
+export function addLocalFix(uri: string, diagnostic: Diagnostic, eol = '\n'): CodeAction | undefined {
+  const data = diagnostic.data as AddLocalData | undefined;
+  if (data?.kind !== 'addLocal') return undefined;
+  const edit = data.append
+    ? TextEdit.insert(data.append, `, ${data.name}`)
+    : data.insert
+      ? TextEdit.insert({ line: data.insert.line, character: 0 }, `${data.insert.indent}local ${data.name}${eol}`)
+      : undefined;
+  if (!edit) return undefined;
+  return {
+    title: `Declarar ${data.name} como local`,
+    kind: CodeActionKind.QuickFix,
+    diagnostics: [diagnostic],
+    isPreferred: true,
+    edit: { changes: { [uri]: [edit] } },
   };
 }

@@ -8,6 +8,7 @@ import { semanticTokens } from '../src/core/features/semanticTokens';
 import { foldingRanges } from '../src/core/features/folding';
 import { completion, templateCompletion } from '../src/core/features/completion';
 import { argumentDiagnostics, DODEFAULT_ARITY } from '../src/core/features/argumentTypes';
+import { undeclaredVariableDiagnostics } from '../src/core/features/undeclaredVariables';
 import { parsePrg } from '../src/core/parser/prgParser';
 import { readPrgSync } from '../src/core/text/encoding';
 import { pathToUri } from '../src/core/uri';
@@ -265,6 +266,59 @@ describe.skipIf(!root)('bench', () => {
     }
     console.log(`peor caso: ${peor} ms (presupuesto de diagnósticos al editar: 300 ms)`);
     expect(peor).toBeLessThanOrEqual(300);
+    expect(archivos.length).toBeGreaterThan(0);
+  }, 600_000);
+
+  /**
+   * P2.4: L1 no resuelve llamadas, así que el costo es el del recorrido. Además del tiempo se
+   * cuentan los avisos de todo el repo: es el número que dice si la regla se puede dejar encendida.
+   */
+  it('variables no declaradas (L1) en los archivos más grandes, y cuántas salen en todo el repo', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+    const api = { plugins: () => [], index } as unknown as HostApi;
+
+    const archivos = [...index.allFiles()]
+      .map((f) => {
+        const p = decodeURIComponent(f.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' '));
+        let size = 0;
+        try {
+          size = fs.statSync(p).size;
+        } catch {
+          /* fuera del disco: se saltea */
+        }
+        return { uri: f.uri, path: p, size };
+      })
+      .filter((f) => f.size > 0 && f.size <= SCAN.maxFileSizeKB * 1024)
+      .sort((a, b) => b.size - a.size);
+
+    let peor = 0;
+    for (const f of archivos.slice(0, 5)) {
+      const text = readPrgSync(f.path);
+      const parsed = parsePrg(text, f.uri);
+      const t0 = Date.now();
+      const d = undeclaredVariableDiagnostics(f.uri, text, parsed, api);
+      const ms = Date.now() - t0;
+      peor = Math.max(peor, ms);
+      console.log(`${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  L1 ${ms} ms  (${d.length} avisos)`);
+    }
+    console.log(`peor caso: ${peor} ms (presupuesto de diagnósticos al editar: 300 ms)`);
+    expect(peor).toBeLessThanOrEqual(300);
+
+    let avisos = 0;
+    let conAviso = 0;
+    for (const f of archivos) {
+      let d;
+      try {
+        const text = readPrgSync(f.path);
+        d = undeclaredVariableDiagnostics(f.uri, text, parsePrg(text, f.uri), api);
+      } catch {
+        continue;
+      }
+      avisos += d.length;
+      if (d.length) conAviso++;
+    }
+    console.log(`L1 en todo el repo: ${avisos} avisos en ${conAviso} de ${archivos.length} archivos`);
     expect(archivos.length).toBeGreaterThan(0);
   }, 600_000);
 });

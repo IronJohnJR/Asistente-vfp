@@ -15,10 +15,12 @@ import { signatureHelp } from '../src/core/features/signatureHelp';
 import { nativeFunction, nativeFunctionsWithPrefix, nativeSignature } from '../src/core/data/nativeFunctions';
 import { definitionWithLocals, documentSymbols, implementationLocations, typeDefinitionLocations } from '../src/core/features/navigation';
 import { documentLinks } from '../src/core/features/documentLinks';
-import { removeSemicolonFix, toLspDiagnostic } from '../src/core/features/diagnostics';
+import { addLocalFix, removeSemicolonFix, toLspDiagnostic } from '../src/core/features/diagnostics';
+import { undeclaredVariableDiagnostics, UNDECLARED_VARIABLE } from '../src/core/features/undeclaredVariables';
 import { ARG_TYPE_MISMATCH, argumentDiagnostics, DODEFAULT_ARITY, typeGroup } from '../src/core/features/argumentTypes';
 import type { HostApi } from '../src/core/plugin';
-import { FIXTURES, posOf } from './helpers';
+import type { VfpPlugin } from '../src/core/plugin';
+import { FIXTURES, loadFixture, posOf } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'base', priority: 0, role: 'source' };
 const MISC: LayerInfo = { id: 'misc', label: 'misc', priority: 1, role: 'source' };
@@ -190,6 +192,86 @@ describe('P2.3 (A1): más argumentos que parámetros en dodefault()', () => {
     expect(avisos(TRES, { types: false, dodefaultArguments: false })).toEqual([]);
     // Encendidos los dos, A1 sigue saliendo: comparten el recorrido pero no se pisan.
     expect(avisos(TRES, { types: true, dodefaultArguments: true }).some((d) => d.code === DODEFAULT_ARITY)).toBe(true);
+  });
+});
+
+describe('P2.4 (L1): variable que el método no declaró', () => {
+  const SUELTAS = 'variables/Sueltas.prg';
+  const fx = () => loadFixture(SUELTAS);
+  /** HostApi mínima: la regla solo la usa para preguntar si el archivo se edita a mano. */
+  const apiCon = (plugins: VfpPlugin[] = []): HostApi => ({ plugins: () => plugins, index }) as unknown as HostApi;
+  const avisos = (plugins?: VfpPlugin[]) => {
+    const { text, uri } = fx();
+    return undeclaredVariableDiagnostics(uri, text, parsePrg(text, uri), apiCon(plugins));
+  };
+  const nombreEn = (needle: string, occurrence = 1) => {
+    const { line } = posOf(fx().text, needle, occurrence);
+    return avisos().filter((d) => d.range.start.line === line);
+  };
+
+  it('avisa una vez por nombre, como información y con código L1', () => {
+    const d = avisos();
+    expect(d.map((x) => fx().text.split(/\r\n|\n/)[x.range.start.line].trim())).toEqual([
+      'lnTotal = 0',
+      'lcOtro = tcModo',
+      'store 0 to lnA, lnB',
+      'store 0 to lnA, lnB',
+      'for lnI = 1 to 10',
+      'lcProcedimiento = "sí"',
+    ]);
+    const primero = d[0];
+    expect(primero.severity).toBe('info');
+    expect(primero.code).toBe(UNDECLARED_VARIABLE);
+    expect(primero.message).toBe('Variable no declarada: lnTotal no está en local, lparameters ni parameters del método.');
+    expect(toLspDiagnostic(primero).severity).toBe(DiagnosticSeverity.Information);
+    // El rango es el nombre, no la línea entera.
+    expect(primero.range.start).toEqual(posOf(fx().text, 'lnTotal = 0'));
+    expect(primero.range.end.character - primero.range.start.character).toBe('lnTotal'.length);
+    // `store … to a, b` avisa por los dos; `for x =` por la variable de control.
+    expect(avisos().filter((x) => /lnA|lnB|lnI/.test(x.message))).toHaveLength(3);
+  });
+
+  it('no avisa por un miembro, por un prefijo que no es de la convención, ni fuera de un método', () => {
+    expect(nombreEn('this.oItem = 1')).toEqual([]);
+    expect(nombreEn('loObj.nX = 2')).toEqual([]);
+    expect(nombreEn('.oItem = 3')).toEqual([]);
+    for (const n of ['total = 1', 'theValue = 2', 'pcSuelta = 3', 'gcSuelta = 4', 'lntotal = 5']) expect(nombreEn(n)).toEqual([]);
+    expect(nombreEn('lcArchivo = "no avisa"')).toEqual([]);
+  });
+
+  it('local, private, public, lparameters, los parámetros y dimension cuentan como declarados', () => {
+    for (const n of ['lcTexto = tcModo', 'pcDato = tcModo', 'gcDato = tcModo', 'laLista[1] = tcModo', 'tcModo = "otro"']) {
+      expect(nombreEn(n)).toEqual([]);
+    }
+  });
+
+  it('una línea con macro no se analiza: no se sabe a qué se le asigna', () => {
+    expect(nombreEn('lnDesdeMacro = &lcQue')).toEqual([]);
+  });
+
+  it('el quick fix agrega el nombre al local que ya existe', () => {
+    const { text, uri } = fx();
+    const fix = addLocalFix(uri, toLspDiagnostic(avisos()[0]))!;
+    expect(fix.title).toBe('Declarar lnTotal como local');
+    const edit = fix.edit!.changes![uri][0];
+    expect(edit.newText).toBe(', lnTotal');
+    expect(edit.range.start).toEqual(posOf(text, 'local lcTexto\n', 1, 'local lcTexto'.length));
+  });
+
+  it('sin local previo, el quick fix escribe la línea después de lparameters', () => {
+    const { text, uri } = fx();
+    const d = avisos().find((x) => x.message.includes('lcOtro'))!;
+    const edit = addLocalFix(uri, toLspDiagnostic(d))!.edit!.changes![uri][0];
+    expect(edit.newText).toBe('\t\tlocal lcOtro\n');
+    expect(edit.range.start).toEqual({ line: posOf(text, 'lcOtro = tcModo').line, character: 0 });
+    // Y si no hay ni lparameters, antes de la primera sentencia del cuerpo.
+    const bucle = avisos().find((x) => x.message.includes('lnI'))!;
+    const otro = addLocalFix(uri, toLspDiagnostic(bucle))!.edit!.changes![uri][0];
+    expect(otro.range.start).toEqual({ line: posOf(text, 'for lnI = 1 to 10').line, character: 0 });
+  });
+
+  it('un archivo que nadie edita a mano no se analiza', () => {
+    expect(avisos([{ id: 'falso', readOnly: () => 'código generado' }])).toEqual([]);
   });
 });
 

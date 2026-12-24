@@ -531,7 +531,7 @@ export class Resolver {
 
   /**
    * Go to Type Definition: tipo de la expresión que termina en la palabra bajo el cursor
-   * (`this.oX`, `loX`, `goServicios.Mensajes`, `goMensajes`, `_screen.app.sesion`, `this`, …).
+   * (`this.oX`, `loX`, `goGlobal.Mensajes`, `goMensajes`, `_screen.app.sesion`, `this`, …).
    * Solo tipos deducidos: nunca cae en la búsqueda heurística por nombre.
    */
   typeAt(ctx: CursorContext): TypeResult | undefined {

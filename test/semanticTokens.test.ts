@@ -87,16 +87,16 @@ describe('semantic tokens: usos resueltos', () => {
 
   it('_Screen es una variable de sistema', () => {
     const { text, tokens } = tokensOf('base/ComboListaDinamica.prg');
-    const t = tokenAt(text, tokens, '_Screen.app.CrearObjetoPorProducto', 1)!;
+    const t = tokenAt(text, tokens, '_Screen.app.CrearPorProducto', 1)!;
     expect(t.type).toBe('variable');
     expect(t.modifiers).toContain('defaultLibrary');
   });
 
   it('un miembro de receptor desconocido no se colorea', () => {
-    // `goServicios` no lo conoce el núcleo: sin certeza, no se afirma nada con un color.
+    // `goGlobal` no lo conoce el núcleo: sin certeza, no se afirma nada con un color.
     const { text, tokens } = tokensOf('base/ComboListaDinamica.prg');
-    expect(tokenAt(text, tokens, 'goServicios.Errores.LevantarExcepcion', 1)).toBeUndefined();
-    expect(tokenAt(text, tokens, 'goServicios.Errores.LevantarExcepcion', 1, 'goServicios.'.length)).toBeUndefined();
+    expect(tokenAt(text, tokens, 'goGlobal.Errores.LevantarExcepcion', 1)).toBeUndefined();
+    expect(tokenAt(text, tokens, 'goGlobal.Errores.LevantarExcepcion', 1, 'goGlobal.'.length)).toBeUndefined();
   });
 });
 
@@ -210,7 +210,7 @@ describe('semantic tokens: archivos que el índice no parsea entero', () => {
 
   async function tokensPorElHost(uri: string) {
     const { connection, handlers } = fakeConnection();
-    // El plugin marca como "no parsear" todo lo que esté bajo `generados`, igual que hace zoo.
+    // El plugin marca como "no parsear" todo lo que esté bajo `generados`, igual que hace un plugin del framework.
     const plugin: VfpPlugin = { id: 'test', parseHint: (p) => (/generados/i.test(p) ? { skip: true } : undefined) };
     const host = new LspHost(connection, { configSection: 'app', plugins: [plugin] });
     host.start();
@@ -236,7 +236,7 @@ describe('semantic tokens: archivos que el índice no parsea entero', () => {
 
   it('uno que el plugin manda saltear, no', async () => {
     // El color sería a medias de todos modos: el índice no tiene los símbolos de ese archivo.
-    const r = await tokensPorElHost('file:///c:/x/generados/din_cosa.prg');
+    const r = await tokensPorElHost('file:///c:/x/generados/gen_cosa.prg');
     expect(r.data).toEqual([]);
   });
 });

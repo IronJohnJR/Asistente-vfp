@@ -34,6 +34,7 @@ import { incomingCalls, outgoingCalls, prepareCallHierarchy } from './features/c
 import { inlayHints } from './features/inlayHints';
 import { codeLenses, SHOW_LOCATIONS_COMMAND } from './features/codeLens';
 import { nativeSignature } from './data/nativeFunctions';
+import { completion, resolveCompletionItem } from './features/completion';
 import { removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
 import { argumentTypeDiagnostics } from './features/argumentTypes';
 import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
@@ -61,6 +62,8 @@ export interface CoreSettings {
   inlayHintParameterNames: boolean;
   /** CodeLens de subclases y overrides. */
   codeLens: boolean;
+  /** Categorías que ofrece la plantilla `funcnote`. Vacío: el autor escribe la que quiera. */
+  noteCategories: string[];
   /** Traza de tiempos en el canal de log del servidor. */
   trace: TraceMode;
 }
@@ -128,6 +131,7 @@ function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSetting
     inlayHintTypes: get('inlayHints.types', true),
     inlayHintParameterNames: get('inlayHints.parameterNames', false),
     codeLens: get('codeLens.enabled', true),
+    noteCategories: get('note.categories', [] as string[]),
     trace: readTraceMode(get('trace', 'off')),
   };
 }
@@ -223,6 +227,7 @@ export class LspHost {
       referencesProvider: true,
       documentHighlightProvider: true,
       callHierarchyProvider: true,
+      completionProvider: { triggerCharacters: ['.', '"', "'", '['], resolveProvider: true },
       inlayHintProvider: true,
       codeLensProvider: { resolveProvider: false },
     };
@@ -383,6 +388,14 @@ export class LspHost {
     );
     c.languages.callHierarchy.onIncomingCalls(t('callHierarchy/incoming', (p) => incomingCalls(p.item, this.api)));
     c.languages.callHierarchy.onOutgoingCalls(t('callHierarchy/outgoing', (p) => outgoingCalls(p.item, this.api)));
+    c.onCompletion(
+      t('completion', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        return ctx ? completion(ctx, { noteCategories: this.settings.noteCategories }, this.api) : { isIncomplete: false, items: [] };
+      }),
+    );
+    // La doc (NOTE) se arma recién para el ítem que el usuario mira: la lista puede traer cientos.
+    c.onCompletionResolve(t('completionItem/resolve', (item) => resolveCompletionItem(item, this.api)));
     c.languages.inlayHint.on(
       t('inlayHint', async (p) => {
         const ctx = await this.cursorContext(p.textDocument.uri, p.range.start);

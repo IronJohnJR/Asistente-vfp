@@ -2,8 +2,18 @@
   "name": "asistente-vfp",
   "displayName": "Asistente VFP",
   "description": "Navegación semántica, ayuda contextual y docstrings NOTE para Visual FoxPro (.prg).",
-  "version": "0.1.0",
-  "publisher": "local",
+  "version": "0.3.0",
+  "publisher": "juan-rossano",
+  "author": "Juan Rossano",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/IronJohnJR/Asistente-vfp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/IronJohnJR/Asistente-vfp/issues"
+  },
+  "homepage": "https://github.com/IronJohnJR/Asistente-vfp#readme",
   "license": "MPL-2.0",
   "engines": {
     "vscode": "^1.88.0"
@@ -115,7 +125,7 @@
         "vfp.diagnostics.argumentTypes": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Advertir cuando un argumento no coincide con el `AS` del parámetro (literales y variables con `AS` del método; solo llamadas resueltas sin heurística). Código `argTypeMismatch`."
+          "markdownDescription": "Avisar, como información, cuando un argumento no coincide con el `AS` del parámetro (literales y variables con `AS` del método; solo llamadas resueltas sin heurística). Código `argTypeMismatch`."
         },
         "vfp.features.documentSymbols": {
           "type": "boolean",
@@ -129,6 +139,54 @@
           },
           "default": [],
           "markdownDescription": "Ids de extensiones que compiten con esta (registran el lenguaje `foxpro`, toman F12 o duplican el Outline). Si alguna está instalada, se avisa al activar. Ejemplo: `[\"publisher.otra-extension-vfp\"]`."
+        },
+        "vfp.semanticTokens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Colorear por significado encima de la gramática. VS Code necesita además `editor.semanticHighlighting.enabled`."
+        },
+        "vfp.references.includeHeuristic": {
+          "type": "boolean",
+          "default": true,
+          "description": "Incluir en Find References los usos de receptor desconocido, al final de la lista."
+        },
+        "vfp.inlayHints.types": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Inlay hints con el tipo deducido al final del lado izquierdo de una asignación (`this.oX‹: Clase› = …`). VS Code los controla además con `editor.inlayHints.enabled`."
+        },
+        "vfp.inlayHints.parameterNames": {
+          "type": "boolean",
+          "default": false,
+          "description": "Inlay hints con el nombre del parámetro antes de cada argumento. Solo en llamadas resueltas sin heurística."
+        },
+        "vfp.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "CodeLens con las subclases de una clase y los overrides de un método."
+        },
+        "vfp.note.categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Categorías válidas al principio de un `NOTE` (`NOTE [Categoria] …`). Vacío: no se exige ninguna en particular."
+        },
+        "vfp.note.requireCategory": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Exigir que cada `NOTE` empiece con una categoría de `vfp.note.categories`. Código `N1`."
+        },
+        "vfp.note.checkAscii": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Avisar cuando un `NOTE` tiene caracteres fuera de ASCII. Código `N5`."
+        },
+        "vfp.note.requireOnPublicMethods": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Pedir `NOTE` en los métodos públicos de una clase que tiene descendientes. Código `N6`."
         },
         "vfp.trace.server": {
           "type": "string",
@@ -148,7 +206,7 @@
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "package": "npm run typecheck && npm run build -- --production && vsce package --no-dependencies --allow-missing-repository"
+    "package": "npm run typecheck && npm run build -- --production && vsce package --no-dependencies"
   },
   "dependencies": {
     "fast-glob": "3.3.2",

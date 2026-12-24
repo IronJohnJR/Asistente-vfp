@@ -334,6 +334,15 @@ export class SymbolIndex {
     return this.sortEntries(this.procs.get(name.toLowerCase()) ?? [], opts);
   }
 
+  /**
+   * ¿El índice conoce este nombre, como clase, miembro o procedimiento? Tres búsquedas en Map, sin
+   * ordenar ni copiar nada: sirve para descartar rápido antes de una resolución cara.
+   */
+  knowsName(name: string): boolean {
+    const n = name.toLowerCase();
+    return this.classes.has(n) || this.members.has(n) || this.procs.has(n);
+  }
+
   membersNamed(name: string): MemberEntry[] {
     return this.members.get(name.toLowerCase()) ?? [];
   }

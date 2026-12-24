@@ -6,11 +6,13 @@ import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
 import { scanRoots } from '../src/core/index/workspaceScanner';
 import { VFP_BASE_CLASS_NAMES, VFP_BASE_CLASSES } from '../src/core/model';
 import { isPrimitiveType, parsePrg, PRIMITIVE_TYPES } from '../src/core/parser/prgParser';
+import { DiagnosticSeverity } from 'vscode-languageserver-types';
 import { readPrgSync } from '../src/core/text/encoding';
 import { pathToUri } from '../src/core/uri';
 import { buildCursorContext, Resolver } from '../src/core/features/resolve';
 import { hoverMarkdown } from '../src/core/features/hover';
 import { signatureHelp } from '../src/core/features/signatureHelp';
+import { nativeFunction, nativeFunctionsWithPrefix, nativeSignature } from '../src/core/data/nativeFunctions';
 import { definitionWithLocals, documentSymbols, implementationLocations, typeDefinitionLocations } from '../src/core/features/navigation';
 import { documentLinks } from '../src/core/features/documentLinks';
 import { removeSemicolonFix, toLspDiagnostic } from '../src/core/features/diagnostics';
@@ -113,6 +115,21 @@ describe('signature help', () => {
     expect(shc.signatures[0].label).toMatch(/^Foo\(/);
     expect(shc.activeParameter).toBe(1);
   });
+
+  it('una función nativa de VFP sale del catálogo propio, y nunca con receptor', () => {
+    const rel = 'base/ColaboradorListaDinamica.prg';
+    const needle = 'strtran( lcEntidad, "ADT_", "" )';
+    const ctx = ctxAt(rel, needle, 1, 'strtran( lcEntidad, "ADT_", '.length);
+    const sh = signatureHelp(index, resolver, ctx, nativeSignature)!;
+    expect(sh.signatures[0].label).toMatch(/^STRTRAN\(/);
+    expect(sh.activeParameter).toBe(2);
+    // Sin el catálogo no hay nada que mostrar: `strtran` no es un método del workspace.
+    expect(signatureHelp(index, resolver, ctx)).toBeUndefined();
+    // `loX.Strtran(` es un método de una clase, no la función nativa.
+    expect(nativeSignature('strtran', true)).toBeUndefined();
+    expect(nativeFunction('STRTRAN')?.name).toBe('STRTRAN');
+    expect(nativeFunctionsWithPrefix('strt', 10).map((f) => f.name)).toContain('STRTRAN');
+  });
 });
 
 describe('H5: tipo de argumento frente al AS del parámetro', () => {
@@ -125,9 +142,12 @@ describe('H5: tipo de argumento frente al AS del parámetro', () => {
   const lineOf = (needle: string) => posOf(texts.get(rel)!, needle).line;
   const at = (line: number) => diags().filter((d) => d.range.start.line === line);
 
-  it('literales y variables con AS que no coinciden: Warning con código propio', () => {
+  it('literales y variables con AS que no coinciden: información con código propio', () => {
     const all = diags();
-    expect(all.every((d) => d.severity === 'warning' && d.code === ARG_TYPE_MISMATCH)).toBe(true);
+    // P1.6: información, no advertencia, hasta que la severidad sea configurable (P3.2).
+    expect(all.every((d) => d.severity === 'info' && d.code === ARG_TYPE_MISMATCH)).toBe(true);
+    // Y lo que llega al editor es Information.
+    expect(all.map((d) => toLspDiagnostic(d).severity)).toEqual(all.map(() => DiagnosticSeverity.Information));
     const mal = at(lineOf('this.Recibir( 12,'));
     expect(mal.map((d) => d.message.split(' (')[0])).toEqual([
       'Tipo incorrecto: se esperaba String y se recibió Numeric',

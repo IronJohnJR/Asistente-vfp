@@ -29,7 +29,7 @@ define class ComboListaDinamica as ComboServicio of ComboServicio.prg
 			Retorna: ColaboradorListaDinamica - el inyectado o, si no hay, el creado por el combo.
 	protected function ObtenerColaborador() as ColaboradorListaDinamica of ColaboradorListaDinamica.prg
 		if vartype( this.oColaborador ) # "O"
-			this.oColaborador = _Screen.app.CrearObjetoPorProducto( "ColaboradorListaDinamica", "ColaboradorListaDinamica.prg" )
+			this.oColaborador = _Screen.app.CrearPorProducto( "ColaboradorListaDinamica", "ColaboradorListaDinamica.prg" )
 			this.lColaboradorPropio = .t.
 		endif
 		return this.oColaborador
@@ -98,7 +98,7 @@ define class ComboListaDinamica as ComboServicio of ComboServicio.prg
 				endif
 
 			catch to loError
-				goServicios.Errores.LevantarExcepcion( loError )
+				goGlobal.Errores.LevantarExcepcion( loError )
 			finally
 				use in select( lcCursor )
 				select ( lnArea )

@@ -184,7 +184,9 @@ function checkLine(
       if (!expected || arg.type.group === expected) return;
       out.push({
         range: { start: toPosition(ll, arg.start), end: toPosition(ll, arg.end) },
-        severity: 'warning',
+        // Información, no advertencia: son 71 avisos en un sistema real y casi ninguno rompe algo
+        // hoy. Hasta que la severidad sea configurable, el aviso no tiene que tapar los errores.
+        severity: 'info',
         code: ARG_TYPE_MISMATCH,
         message: `Tipo incorrecto: se esperaba ${param.type} y se recibió ${arg.type.label} (parámetro ${param.name} de ${candidates[0].decl.name}).`,
       });

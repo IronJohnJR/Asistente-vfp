@@ -101,6 +101,16 @@ describe('signature help', () => {
     expect(signatureHelp(index, resolver, ctx2)!.activeParameter).toBe(1);
   });
 
+  // P2.2: la completion de argumentos y la ayuda de parámetros resuelven el padre con el mismo
+  // `resolveCall`, así que tienen que mostrar el mismo método.
+  it('dentro de un dodefault( muestra la firma del método del padre', () => {
+    const rel = 'productoA/ProductoA_ColaboradorListaDinamica.prg';
+    const ctx = ctxAt(rel, 'dodefault( tcClave )', 1, 'dodefault( '.length);
+    const sh = signatureHelp(index, resolver, ctx)!;
+    expect(sh.signatures[0].label).toContain('ColaboradorListaDinamica.ObtenerConcepto( tcClave as String )');
+    expect(sh.activeParameter).toBe(0);
+  });
+
   it('cuenta comas por nivel, ignora strings y sigue líneas con ;', () => {
     const nested = ctxAt('misc/Firmas.prg', 'Bar( b, c ),  )', 1, 'Bar( b, c ), '.length);
     const sh = signatureHelp(index, resolver, nested)!;

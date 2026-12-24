@@ -21,7 +21,7 @@ import { docToMarkdown, memberSignature, paramText } from '../parser/noteMarkdow
 import type { MemberEntry } from '../index/symbolIndex';
 import type { HostApi, TemplateStyle } from '../plugin';
 import { uriToPath } from '../uri';
-import { chainBefore, stringCallContext, type CursorContext } from './resolve';
+import { chainBefore, findEnclosingCall, stringCallContext, type CursorContext } from './resolve';
 import { nativeFunction, nativeFunctionsWithPrefix, nativeSignature } from '../data/nativeFunctions';
 
 /** Tope por fuente que recorre el índice y tope total: el índice puede tener decenas de miles de clases. */
@@ -566,6 +566,37 @@ export function identifierCompletion(ctx: CursorContext, api: HostApi): Completi
   return { isIncomplete: truncated || !lower, items };
 }
 
+/**
+ * Argumentos de `dodefault(`: los parámetros del método que se está escribiendo, recortados a los que
+ * recibe el del padre. Pasar de más da error en tiempo de ejecución; de menos es válido —los que faltan
+ * llegan como `.F.`—, así que si el padre recibe más se pasan todos los de la hija. Va preseleccionado y
+ * primero: dentro de un override es casi siempre lo que se quiere escribir. Solo en el primer argumento,
+ * porque el ítem inserta la lista entera. La resolución del padre es la de `resolveCall`, la misma que usa
+ * la ayuda de parámetros, así que las dos muestran el mismo método.
+ */
+export function dodefaultArgsCompletion(ctx: CursorContext, api: HostApi): CompletionItem | undefined {
+  const ll = ctx.ll;
+  if (!ll || ctx.offset < 0 || !ctx.cls || !ctx.member?.params.length) return undefined;
+  const call = findEnclosingCall(ll, ctx.offset);
+  if (!call || call.argIndex !== 0 || call.callee.toLowerCase() !== 'dodefault') return undefined;
+  const parent = api.resolver.resolveCall(call, ctx)[0];
+  if (!parent?.decl.params.length) return undefined;
+  const label = ctx.member.params
+    .slice(0, parent.decl.params.length)
+    .map((p) => p.name)
+    .join(', ');
+  const owner = parent.owner ? `${parent.owner.decl.name}.` : '';
+  const range = completionWord(ctx)?.range ?? { start: ctx.position, end: ctx.position };
+  return {
+    label,
+    kind: CompletionItemKind.Snippet,
+    detail: `argumentos para ${owner}${parent.decl.name}`,
+    sortText: '0_dodefault',
+    preselect: true,
+    textEdit: { range, newText: label },
+  };
+}
+
 /** `completionItem/resolve`: la doc (`NOTE`) se arma recién para el ítem que el usuario mira. */
 export function resolveCompletionItem(item: CompletionItem, api: HostApi): CompletionItem {
   const d = item.data as ResolveData | undefined;
@@ -615,11 +646,12 @@ export function completion(ctx: CursorContext, s: CompletionSettings, api: HostA
   }
   const members = memberCompletion(ctx, api);
   if (members) return { isIncomplete: false, items: members };
+  const dodefault = dodefaultArgsCompletion(ctx, api);
   const ident = identifierCompletion(ctx, api);
   // Plantillas por palabra: incompletas para que se recalculen al seguir escribiendo (eligen la palabra clave).
   const templates = templateCompletion(ctx, s, api);
   return {
     isIncomplete: !!ident?.isIncomplete || !!templates,
-    items: [...(templates ?? []), ...(ident?.items ?? [])],
+    items: [...(dodefault ? [dodefault] : []), ...(templates ?? []), ...(ident?.items ?? [])],
   };
 }

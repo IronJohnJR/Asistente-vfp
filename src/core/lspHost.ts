@@ -31,6 +31,8 @@ import { documentLinks } from './features/documentLinks';
 import { findReferences } from './features/references';
 import { documentHighlights } from './features/documentHighlight';
 import { incomingCalls, outgoingCalls, prepareCallHierarchy } from './features/callHierarchy';
+import { inlayHints } from './features/inlayHints';
+import { codeLenses, SHOW_LOCATIONS_COMMAND } from './features/codeLens';
 import { removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
 import { argumentTypeDiagnostics } from './features/argumentTypes';
 import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
@@ -52,6 +54,12 @@ export interface CoreSettings {
   semanticTokens: boolean;
   /** Incluir en Find References los usos de receptor desconocido, al final de la lista. */
   referencesIncludeHeuristic: boolean;
+  /** Tipo deducido al final del lado izquierdo de una asignación. */
+  inlayHintTypes: boolean;
+  /** Nombre del parámetro antes de cada argumento. */
+  inlayHintParameterNames: boolean;
+  /** CodeLens de subclases y overrides. */
+  codeLens: boolean;
   /** Traza de tiempos en el canal de log del servidor. */
   trace: TraceMode;
 }
@@ -116,6 +124,9 @@ function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSetting
     argumentTypes: get('diagnostics.argumentTypes', true),
     semanticTokens: get('semanticTokens.enabled', true),
     referencesIncludeHeuristic: get('references.includeHeuristic', true),
+    inlayHintTypes: get('inlayHints.types', true),
+    inlayHintParameterNames: get('inlayHints.parameterNames', false),
+    codeLens: get('codeLens.enabled', true),
     trace: readTraceMode(get('trace', 'off')),
   };
 }
@@ -211,6 +222,8 @@ export class LspHost {
       referencesProvider: true,
       documentHighlightProvider: true,
       callHierarchyProvider: true,
+      inlayHintProvider: true,
+      codeLensProvider: { resolveProvider: false },
     };
     // Siempre se anuncia: al inicializar todavía no llegó la configuración del cliente. Si está
     // apagada, los handlers devuelven vacío (igual que `documentSymbols`).
@@ -369,6 +382,20 @@ export class LspHost {
     );
     c.languages.callHierarchy.onIncomingCalls(t('callHierarchy/incoming', (p) => incomingCalls(p.item, this.api)));
     c.languages.callHierarchy.onOutgoingCalls(t('callHierarchy/outgoing', (p) => outgoingCalls(p.item, this.api)));
+    c.languages.inlayHint.on(
+      t('inlayHint', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.range.start);
+        if (!ctx) return [];
+        return inlayHints(ctx, p.range, { types: this.settings.inlayHintTypes, parameterNames: this.settings.inlayHintParameterNames }, this.api);
+      }),
+    );
+    c.onCodeLens(
+      t('codeLens', async (p) => {
+        if (!this.settings.codeLens) return [];
+        const parsed = await this.parsedFor(normalizeUri(p.textDocument.uri));
+        return parsed ? codeLenses(parsed, this.api, `${this.prefix}.showLocations`) : [];
+      }),
+    );
     // Semantic tokens (E2.3). `/range` es lo que pide el editor para lo visible: es el camino caliente.
     c.languages.semanticTokens.on(
       t('semanticTokens/full', async (p) => {

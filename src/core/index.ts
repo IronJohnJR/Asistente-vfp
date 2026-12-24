@@ -21,6 +21,8 @@ export * from './features/context';
 export * from './features/references';
 export * from './features/documentHighlight';
 export * from './features/callHierarchy';
+export * from './features/inlayHints';
+export * from './features/codeLens';
 export * from './features/hover';
 export * from './features/signatureHelp';
 export * from './features/navigation';

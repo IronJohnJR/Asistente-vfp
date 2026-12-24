@@ -5,7 +5,8 @@
  * Copyright (c) 2026 Juan Rossano. */
 
 import type { LayerInfo, FileEntry, SymbolIndex } from '../index/symbolIndex';
-import type { LogicalLine } from '../text/logicalLines';
+import type { Rng } from '../model';
+import { logicalLineAt, toOffset, type LogicalLine } from '../text/logicalLines';
 import type { CursorContext } from './resolve';
 
 /**
@@ -33,4 +34,51 @@ export function contextAt(
 /** Escapa un texto para meterlo en una expresión regular. */
 export function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Alcance de una variable en el archivo: su método si está declarada, todo el archivo si no
+ * (las globales del framework, que resuelven los plugins).
+ */
+export function variableScope(ctx: CursorContext, declarada: boolean): { startLine: number; endLine: number } {
+  if (declarada && ctx.member) return { startLine: ctx.member.range.start.line, endLine: ctx.member.range.end.line };
+  return { startLine: 0, endLine: ctx.lines.length - 1 };
+}
+
+/** Una aparición del nombre de una variable en el texto. */
+export interface VariableOccurrence {
+  range: Rng;
+  /** Está dentro de un literal de texto (el rename la ofrece como cambio a confirmar). */
+  inString: boolean;
+}
+
+/**
+ * Apariciones de una variable entre dos líneas, sin distinguir mayúsculas.
+ * Deja afuera los comentarios y los miembros de otro objeto (`algo.nombre`), pero no `m.nombre`,
+ * que en VFP es la misma variable. Lo usan Document Highlight (que descarta los strings) y el
+ * rename (que los separa para pedir confirmación).
+ */
+export function variableOccurrences(ctx: CursorContext, word: string, scope: { startLine: number; endLine: number }): VariableOccurrence[] {
+  const re = new RegExp(`\\b${escapeRe(word)}\\b`, 'gi');
+  const out: VariableOccurrence[] = [];
+  for (let line = scope.startLine; line <= scope.endLine && line < ctx.lines.length; line++) {
+    const s = ctx.scanned[line];
+    if (s.isComment || s.isText) continue;
+    const lineText = ctx.lines[line];
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(lineText))) {
+      if (s.commentStart >= 0 && m.index >= s.commentStart) continue;
+      const ll = logicalLineAt(ctx.scanned, line);
+      if (!ll) continue;
+      const offset = toOffset(ll, line, m.index);
+      const inString = ll.strings.some((st) => offset > st.start && offset < st.end);
+      if (!inString) {
+        const before = ll.masked.substring(0, offset);
+        if (/\.\s*$/.test(before) && !/\bm\s*\.\s*$/i.test(before)) continue;
+      }
+      out.push({ range: { start: { line, character: m.index }, end: { line, character: m.index + word.length } }, inString });
+    }
+  }
+  return out;
 }

@@ -5,11 +5,10 @@
  * Copyright (c) 2026 Juan Rossano. */
 
 import { DocumentHighlight, DocumentHighlightKind } from 'vscode-languageserver-types';
-import { logicalLineAt, toOffset } from '../text/logicalLines';
 import type { Rng } from '../model';
 import type { HostApi, ResolvedTarget } from '../plugin';
 import type { CursorContext } from './resolve';
-import { escapeRe } from './context';
+import { variableOccurrences, variableScope } from './context';
 import { findReferences } from './references';
 
 const DECL_RE = /\b(local|public|private|lparameters|parameters)\b/i;
@@ -48,29 +47,8 @@ function kindAt(ctx: CursorContext, r: Rng): DocumentHighlightKind {
 
 /** Variables: locales y parámetros dentro de su método; las sin declaración, en todo el archivo. */
 function variableHighlights(ctx: CursorContext, target: ResolvedTarget): DocumentHighlight[] {
-  const word = target.word;
-  // Sin declaración local: es una global del framework, y vale en todo el archivo.
-  const global = !target.variable;
-  const scope = !global && ctx.member ? ctx.member.range : { start: { line: 0, character: 0 }, end: { line: ctx.lines.length - 1, character: 0 } };
-  const re = new RegExp(`\\b${escapeRe(word)}\\b`, 'gi');
-  const out: DocumentHighlight[] = [];
-  for (let line = scope.start.line; line <= scope.end.line && line < ctx.lines.length; line++) {
-    const s = ctx.scanned[line];
-    if (s.isComment || s.isText) continue;
-    const lineText = ctx.lines[line];
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(lineText))) {
-      if (s.commentStart >= 0 && m.index >= s.commentStart) continue;
-      const ll = logicalLineAt(ctx.scanned, line);
-      if (!ll) continue;
-      const offset = toOffset(ll, line, m.index);
-      if (ll.strings.some((st) => offset > st.start && offset < st.end)) continue;
-      const before = ll.masked.substring(0, offset);
-      if (/\.\s*$/.test(before) && !/\bm\s*\.\s*$/i.test(before)) continue;
-      const range = { start: { line, character: m.index }, end: { line, character: m.index + word.length } };
-      out.push(DocumentHighlight.create(range, kindAt(ctx, range)));
-    }
-  }
-  return out;
+  // El mismo recorrido que usa el rename; acá los usos dentro de un string no se resaltan.
+  return variableOccurrences(ctx, target.word, variableScope(ctx, !!target.variable))
+    .filter((o) => !o.inString)
+    .map((o) => DocumentHighlight.create(o.range, kindAt(ctx, o.range)));
 }

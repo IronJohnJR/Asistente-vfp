@@ -2,7 +2,7 @@
   "name": "asistente-vfp",
   "displayName": "Asistente VFP",
   "description": "Navegación semántica, ayuda contextual y docstrings NOTE para Visual FoxPro (.prg).",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "juan-rossano",
   "author": "Juan Rossano",
   "icon": "images/icon.png",

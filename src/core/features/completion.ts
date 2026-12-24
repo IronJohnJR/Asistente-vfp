@@ -14,10 +14,10 @@ import {
   InsertTextMode,
   MarkupKind,
 } from 'vscode-languageserver-types';
-import type { Rng } from '../model';
+import type { MemberDecl, Rng } from '../model';
 import { VFP_BASE_CLASS_NAMES } from '../model';
 import { PRIMITIVE_TYPES } from '../parser/prgParser';
-import { docToMarkdown, memberSignature } from '../parser/noteMarkdown';
+import { docToMarkdown, memberSignature, paramText } from '../parser/noteMarkdown';
 import type { MemberEntry } from '../index/symbolIndex';
 import type { HostApi, TemplateStyle } from '../plugin';
 import { uriToPath } from '../uri';
@@ -275,7 +275,88 @@ export function templateCompletion(ctx: CursorContext, s: CompletionSettings, ap
       documentation: { kind: MarkupKind.Markdown, value: '```foxpro\n' + preview + '\n```' },
     });
   }
+  // Los overrides van después: primero lo que el núcleo ofrece siempre, después lo que depende de la jerarquía.
+  if (where.inClass) {
+    items.push(...overrideCompletion(ctx, api, { typed, indent, filterIndent: m[1], range, separator: style.separator }));
+  }
   return items.length ? items : undefined;
+}
+
+/** Palabras que ofrecen los overrides. Las mismas que las plantillas de método, sin `funcnote`. */
+const OVERRIDE_KEYWORDS = ['function', 'procedure', 'protected', 'hidden'];
+
+/** Los accesores no se ofrecen para sobrescribir: se escriben con su propiedad, no sueltos. */
+const ACCESSOR_RE = /_(access|assign)$/i;
+
+/** Etiqueta del override: `Metodo( tcA, tnB ) as Tipo`, solo con los nombres de los parámetros. */
+function overrideLabel(m: MemberDecl): string {
+  const params = m.params.length ? `( ${m.params.map((p) => p.name).join(', ')} )` : '()';
+  return `${m.name}${params}${m.returnType ? ` as ${m.returnType}` : ''}`;
+}
+
+/**
+ * Cuerpo del override, sin indentar: la firma del padre tal cual y la llamada a `dodefault()` con sus
+ * parámetros, como placeholder para borrarla de una tecla. Sin retorno (o `as Void`) no lleva la local.
+ */
+function overrideLines(m: MemberDecl, separator: string): string[] {
+  const proc = /^proc/i.test(m.keyword ?? '');
+  const vis = m.visibility === 'protected' ? 'protected ' : '';
+  const params = m.params.length ? `( ${m.params.map(paramText).join(', ')} )` : '()';
+  const ret = m.returnType ? ` as ${m.returnType}${m.returnLib ? ` of ${m.returnLib}` : ''}` : '';
+  const args = m.params.length ? ` ${m.params.map((p) => p.name).join(', ')} ` : '';
+  const call = `\${1:dodefault(${args})}`;
+  const body =
+    m.returnType && !/^void$/i.test(m.returnType)
+      ? ['\tlocal llRetorno', `\tllRetorno = ${call}`, '\t$0', '\treturn llRetorno']
+      : [`\t${call}`, '\t$0'];
+  return [...(separator ? [separator] : []), `${vis}${proc ? 'procedure' : 'function'} ${m.name}${params}${ret}`, ...body, proc ? 'endproc' : 'endfunc'];
+}
+
+/**
+ * Métodos de los ancestros que la clase todavía no sobrescribe, para ofrecerlos junto a las plantillas.
+ * El padre directo primero y, dentro de cada ancestro, alfabético; el nivel va en el `sortText` con dos
+ * dígitos, porque la cadena admite hasta 64. No se ofrecen los `hidden` (no se pueden sobrescribir desde
+ * la hija), los accesores ni los que ya están definidos más abajo en la cadena. La doc —el `NOTE` del
+ * padre— la trae `completionItem/resolve`: armarla acá costaría una vez por ítem de la lista.
+ */
+function overrideCompletion(
+  ctx: CursorContext,
+  api: HostApi,
+  o: { typed: string; indent: string; filterIndent: string; range: Rng; separator: string },
+): CompletionItem[] {
+  const cls = ctx.cls;
+  const kw = OVERRIDE_KEYWORDS.find((k) => k.startsWith(o.typed));
+  if (!cls || !kw) return [];
+  const items: CompletionItem[] = [];
+  const seen = new Set(cls.decl.members.map((m) => m.name.toLowerCase()));
+  api.index.ancestors(cls).forEach((anc, i) => {
+    const level = String(i + 1).padStart(2, '0');
+    const detail = [`override de ${anc.decl.name}`];
+    if (anc.layer.id !== cls.layer.id) detail.push(anc.layer.label);
+    if (anc.decl.fileType === 'vcx') detail.push('VCX');
+    const heredables = anc.decl.members
+      .filter((m) => m.kind === 'method' && m.visibility !== 'hidden' && !ACCESSOR_RE.test(m.name) && !seen.has(m.name.toLowerCase()))
+      .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    for (const m of heredables) {
+      seen.add(m.name.toLowerCase());
+      const newText = overrideLines(m, o.separator)
+        .map((l) => (l === '' ? '' : o.indent + l))
+        .join('\n');
+      items.push({
+        label: overrideLabel(m),
+        kind: CompletionItemKind.Method,
+        detail: detail.join(' · '),
+        // Lo escrito incluye la indentación de la línea: el filtro compara contra el rango completo.
+        filterText: o.filterIndent + kw,
+        sortText: `1_${level}_${m.name.toLowerCase()}`,
+        insertTextFormat: InsertTextFormat.Snippet,
+        insertTextMode: InsertTextMode.asIs,
+        textEdit: { range: o.range, newText },
+        data: { k: 'member', name: m.name, cls: anc.decl.name } satisfies ResolveData,
+      });
+    }
+  });
+  return items;
 }
 
 const DEFINE_RE = /^\s*(define\s+class|add\s+object)\b/i;

@@ -5,6 +5,7 @@ import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
 import { scanRoots } from '../src/core/index/workspaceScanner';
 import { buildCursorContext, Resolver } from '../src/core/features/resolve';
 import { semanticTokens } from '../src/core/features/semanticTokens';
+import { foldingRanges } from '../src/core/features/folding';
 import { parsePrg } from '../src/core/parser/prgParser';
 import { readPrgSync } from '../src/core/text/encoding';
 import { pathToUri } from '../src/core/uri';
@@ -86,6 +87,47 @@ describe.skipIf(!root)('bench', () => {
     }
     console.log(`peor caso: full ${peorFull} ms, /range ${peorRange} ms (presupuesto de /range: 50 ms)`);
     expect(peorRange).toBeLessThanOrEqual(50);
+    expect(archivos.length).toBeGreaterThan(0);
+  }, 600_000);
+/**
+   * E2.4: el plegado se pide al abrir el archivo y después de cada edición, así que entra en el
+   * presupuesto de «al escribir» (100 ms). Se miden los mismos archivos que el servidor pliega: los
+   * que el índice no parsea enteros quedan con el plegado por indentación de VS Code.
+   */
+  it('folding en los archivos más grandes que se pliegan', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+
+    const archivos = [...index.allFiles()]
+      .map((f) => {
+        const p = decodeURIComponent(f.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' '));
+        let size = 0;
+        try {
+          size = fs.statSync(p).size;
+        } catch {
+          /* fuera del disco: se saltea */
+        }
+        return { uri: f.uri, path: p, size };
+      })
+      .filter((f) => f.size > 0 && f.size <= SCAN.maxFileSizeKB * 1024)
+      .sort((a, b) => b.size - a.size)
+      .slice(0, 5);
+
+    let peor = 0;
+    for (const f of archivos) {
+      const text = readPrgSync(f.path);
+      const parsed = parsePrg(text, f.uri);
+      // Se mide lo que cuesta la request entera: armar el contexto (escaneo del archivo) y plegar.
+      const t0 = Date.now();
+      const ctx = buildCursorContext(f.uri, text, parsed, { line: 0, character: 0 }, index, LAYER);
+      const msCtx = Date.now() - t0;
+      const rangos = foldingRanges(ctx);
+      const ms = Date.now() - t0;
+      peor = Math.max(peor, ms);
+      console.log(`${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  ${ctx.lines.length} líneas  folding ${ms} ms (contexto ${msCtx} ms, ${rangos.length} rangos)`);
+    }
+    console.log(`peor caso: ${peor} ms (presupuesto al escribir: 100 ms)`);
+    expect(peor).toBeLessThanOrEqual(100);
     expect(archivos.length).toBeGreaterThan(0);
   }, 600_000);
 });

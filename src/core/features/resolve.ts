@@ -11,6 +11,7 @@ import { splitLines } from '../text/encoding';
 import { LogicalLine, logicalLineAt, toOffset, toPosition } from '../text/logicalLines';
 import { scanLines, ScannedLine } from '../text/scanner';
 import { baseNameNoExt } from '../uri';
+import { Assignments } from './assignments';
 import type { HostApi, ResolvedTarget, StringCallContext, TypeResult, VfpPlugin } from '../plugin';
 
 export interface CursorContext {
@@ -188,16 +189,47 @@ function stripSuffix(seg: string): { name: string; call: boolean } {
 }
 
 const WITH_RE = /^\s*with\s+(.+)$/i;
+const THIS_RE = /^this$/i;
 const ENDWITH_RE = /^\s*endwith\b/i;
 /** Máximo de cadenas anidadas en `resolveChainType` (inferencia que depende de otra inferencia). */
 const MAX_CHAIN_NESTING = 16;
 
+/**
+ * Llamada que contiene un string literal, descrita para los plugins: qué se llama, en qué argumento
+ * está el cursor y qué literales tienen los demás. Lo usan `stringResolvers` (ir a la definición) y
+ * `stringCompletion` (completar el literal), para que los dos vean exactamente lo mismo.
+ */
+export function stringCallContext(ll: LogicalLine, strStart: number, strEnd: number, value: string): StringCallContext | undefined {
+  const call = findEnclosingCall(ll, strStart);
+  if (!call) return undefined;
+  const closeIdx = call.closeIdx < 0 ? ll.masked.length : call.closeIdx;
+  const literals = splitTopLevel(ll.masked, call.openIdx + 1, closeIdx).map((part) => {
+    const raw = ll.masked.substring(part.start, part.end);
+    const s = part.start + (raw.length - raw.trimStart().length);
+    const e = part.start + raw.trimEnd().length;
+    return ll.strings.find((st) => st.start === s && st.end === e)?.value;
+  });
+  return {
+    callee: call.callee,
+    receiver: call.chain ? call.chain.join('.') : '',
+    argIndex: call.argIndex,
+    literal: value,
+    literals,
+    range: { start: toPosition(ll, strStart + 1), end: toPosition(ll, strEnd - 1) },
+  };
+}
+
 export class Resolver {
+  /** Tipos deducidos de lo que se asigna, cuando no hay `AS`. */
+  private readonly assignments: Assignments;
+
   constructor(
-    private readonly index: SymbolIndex,
+    readonly index: SymbolIndex,
     private readonly plugins: () => VfpPlugin[],
     private readonly api: () => HostApi,
-  ) {}
+  ) {
+    this.assignments = new Assignments(this, plugins, api);
+  }
 
   /** Expresión del WITH que envuelve la línea del cursor (cadena). */
   withChain(ctx: CursorContext): string[] | undefined {
@@ -270,6 +302,14 @@ export class Resolver {
           }
         }
       }
+      // `this.oX` sin `AS`: lo que se le haya asignado en la clase o en un ancestro.
+      if (k === 2 && THIS_RE.test(stripSuffix(chain[0]).name)) {
+        const prop = this.assignments.property(stripSuffix(chain[1]).name, ctx);
+        if (prop) {
+          const rest = this.stepRest(prop, chain.slice(2), ctx);
+          if (rest) return rest;
+        }
+      }
       if (k === 1) {
         const first = this.firstSegmentType(chain[0], ctx);
         if (first) return this.stepRest(first, chain.slice(1), ctx);
@@ -285,6 +325,10 @@ export class Resolver {
       if (!ctx.cls) return undefined;
       return { classNames: [ctx.cls.decl.name] };
     }
+    // La última asignación antes del cursor manda sobre el `AS` de la declaración: en VFP una
+    // variable puede cambiar de clase, y lo que el autor ve en pantalla es lo asignado.
+    const asignado = this.assignments.variable(name, ctx);
+    if (asignado) return asignado;
     const v = this.localVar(name, ctx);
     if (v?.type && !isPrimitiveType(v.type)) return { classNames: [v.type] };
     return undefined;
@@ -506,7 +550,7 @@ export class Resolver {
 
   /**
    * Go to Type Definition: tipo de la expresión que termina en la palabra bajo el cursor
-   * (`this.oX`, `loX`, `goServicios.Mensajes`, `goMensajes`, `_screen.app.sesion`, `this`, …).
+   * (`this.oX`, `loX`, `goGlobal.Mensajes`, `goMensajes`, `_screen.app.sesion`, `this`, …).
    * Solo tipos deducidos: nunca cae en la búsqueda heurística por nombre.
    */
   typeAt(ctx: CursorContext): TypeResult | undefined {
@@ -549,17 +593,9 @@ export class Resolver {
     if (/\bof\s+$/i.test(ll.masked.substring(0, strStart))) {
       return { kind: 'file', word: value, range, files: this.index.filesNamed(baseNameNoExt(value)), multi: true };
     }
-    const call = findEnclosingCall(ll, strStart);
-    if (!call) return undefined;
-    const closeIdx = call.closeIdx < 0 ? ll.masked.length : call.closeIdx;
-    const literals = splitTopLevel(ll.masked, call.openIdx + 1, closeIdx).map((part) => {
-      const raw = ll.masked.substring(part.start, part.end);
-      const s = part.start + (raw.length - raw.trimStart().length);
-      const e = part.start + raw.trimEnd().length;
-      return ll.strings.find((st) => st.start === s && st.end === e)?.value;
-    });
-    const receiver = call.chain ? call.chain.join('.') : '';
-    const sc: StringCallContext = { callee: call.callee, receiver, argIndex: call.argIndex, literal: value, literals, range };
+    const sc = stringCallContext(ll, strStart, strEnd, value);
+    if (!sc) return undefined;
+    const call = { callee: sc.callee, argIndex: sc.argIndex };
     const api = this.api();
     for (const p of this.plugins()) {
       for (const sr of p.stringResolvers ?? []) {

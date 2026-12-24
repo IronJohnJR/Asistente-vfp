@@ -1,26 +1,133 @@
 import { describe, expect, it } from 'vitest';
-import { SymbolIndex } from '../src/core/index/symbolIndex';
+import * as fs from 'fs';
+import * as path from 'path';
+import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
 import { scanRoots } from '../src/core/index/workspaceScanner';
+import { buildCursorContext, Resolver } from '../src/core/features/resolve';
+import { semanticTokens } from '../src/core/features/semanticTokens';
+import { foldingRanges } from '../src/core/features/folding';
+import { parsePrg } from '../src/core/parser/prgParser';
+import { readPrgSync } from '../src/core/text/encoding';
+import { pathToUri } from '../src/core/uri';
+import type { HostApi } from '../src/core/plugin';
 
 /**
  * Medición sobre un repo real. Solo corre con VFP_BENCH_ROOT definido, por ejemplo:
  *   VFP_BENCH_ROOT=c:/ruta/a/un/sistema/vfp npx vitest run test/bench.test.ts
  */
 const root = process.env.VFP_BENCH_ROOT;
+const LAYER: LayerInfo = { id: 'ws', label: 'ws', priority: 0, role: 'source' };
+const SCAN = {
+  exclude: ['**/node_modules/**', '**/.git/**', '**/bin/**', '**/obj/**'],
+  headersOnly: ['**/*Generated*/**'],
+  maxFileSizeKB: 512,
+  callNames: [],
+  fallbackComments: true,
+};
 
 describe.skipIf(!root)('bench', () => {
   it('indexa el repo', async () => {
     const index = new SymbolIndex();
     const started = Date.now();
-    const total = await scanRoots([{ path: root!, layer: { id: 'ws', label: 'ws', priority: 0, role: 'source' } }], index, {
-      exclude: ['**/node_modules/**', '**/.git/**', '**/bin/**', '**/obj/**'],
-      headersOnly: ['**/*Generated*/**'],
-      maxFileSizeKB: 512,
-      callNames: [],
-      fallbackComments: true,
-    });
+    const total = await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
     const secs = (Date.now() - started) / 1000;
     console.log(`${total} archivos, ${index.classNames().length} clases, ${secs.toFixed(1)} s`);
     expect(total).toBeGreaterThan(0);
+  }, 600_000);
+
+  /**
+   * E2.3: el presupuesto de `/range` es lo que importa, porque es lo que pide el editor al
+   * desplazarse. Se miden solo los archivos que el servidor colorea: los que pasan de
+   * `maxFileSizeKB`, o que un plugin marca como generados, el índice no los parsea enteros y el
+   * host no les emite tokens.
+   */
+  it('semantic tokens en los archivos más grandes que se colorean', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+    const resolver = new Resolver(index, () => [], () => ({}) as HostApi);
+
+    const archivos = [...index.allFiles()]
+      .map((f) => {
+        const p = f.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' ');
+        let size = 0;
+        try {
+          size = fs.statSync(decodeURIComponent(p)).size;
+        } catch {
+          /* fuera del disco: se saltea */
+        }
+        return { uri: f.uri, path: decodeURIComponent(p), size };
+      })
+      .filter((f) => f.size > 0 && f.size <= SCAN.maxFileSizeKB * 1024)
+      .sort((a, b) => b.size - a.size)
+      .slice(0, 5);
+
+    let peorFull = 0;
+    let peorRange = 0;
+    for (const f of archivos) {
+      const text = readPrgSync(f.path);
+      const parsed = parsePrg(text, f.uri);
+      const ctx = buildCursorContext(f.uri, text, parsed, { line: 0, character: 0 }, index, LAYER);
+
+      const t0 = Date.now();
+      const full = semanticTokens(ctx, resolver);
+      const msFull = Date.now() - t0;
+
+      // Una pantalla: 60 líneas en el medio del archivo.
+      const start = Math.max(0, Math.floor(ctx.lines.length / 2) - 30);
+      const t1 = Date.now();
+      const parcial = semanticTokens(ctx, resolver, { start: { line: start, character: 0 }, end: { line: start + 60, character: 0 } });
+      const msRange = Date.now() - t1;
+
+      peorFull = Math.max(peorFull, msFull);
+      peorRange = Math.max(peorRange, msRange);
+      console.log(
+        `${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  ${ctx.lines.length} líneas  ` +
+          `full ${msFull} ms (${full.length} tokens)  /range ${msRange} ms (${parcial.length})`,
+      );
+    }
+    console.log(`peor caso: full ${peorFull} ms, /range ${peorRange} ms (presupuesto de /range: 50 ms)`);
+    expect(peorRange).toBeLessThanOrEqual(50);
+    expect(archivos.length).toBeGreaterThan(0);
+  }, 600_000);
+/**
+   * E2.4: el plegado se pide al abrir el archivo y después de cada edición, así que entra en el
+   * presupuesto de «al escribir» (100 ms). Se miden los mismos archivos que el servidor pliega: los
+   * que el índice no parsea enteros quedan con el plegado por indentación de VS Code.
+   */
+  it('folding en los archivos más grandes que se pliegan', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+
+    const archivos = [...index.allFiles()]
+      .map((f) => {
+        const p = decodeURIComponent(f.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' '));
+        let size = 0;
+        try {
+          size = fs.statSync(p).size;
+        } catch {
+          /* fuera del disco: se saltea */
+        }
+        return { uri: f.uri, path: p, size };
+      })
+      .filter((f) => f.size > 0 && f.size <= SCAN.maxFileSizeKB * 1024)
+      .sort((a, b) => b.size - a.size)
+      .slice(0, 5);
+
+    let peor = 0;
+    for (const f of archivos) {
+      const text = readPrgSync(f.path);
+      const parsed = parsePrg(text, f.uri);
+      // Se mide lo que cuesta la request entera: armar el contexto (escaneo del archivo) y plegar.
+      const t0 = Date.now();
+      const ctx = buildCursorContext(f.uri, text, parsed, { line: 0, character: 0 }, index, LAYER);
+      const msCtx = Date.now() - t0;
+      const rangos = foldingRanges(ctx);
+      const ms = Date.now() - t0;
+      peor = Math.max(peor, ms);
+      console.log(`${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  ${ctx.lines.length} líneas  folding ${ms} ms (contexto ${msCtx} ms, ${rangos.length} rangos)`);
+    }
+    console.log(`peor caso: ${peor} ms (presupuesto al escribir: 100 ms)`);
+    expect(peor).toBeLessThanOrEqual(100);
+    expect(archivos.length).toBeGreaterThan(0);
   }, 600_000);
 });

@@ -55,6 +55,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       );
       vscode.window.showInformationMessage(`Asistente VFP: ${result.files} archivos indexados.`);
     }),
+
+    // Lo invoca el CodeLens de subclases y overrides: abre la lista en un peek.
+    vscode.commands.registerCommand(
+      'asistenteVfp.showLocations',
+      async (
+        uri: string,
+        position: { line: number; character: number },
+        locations: { uri: string; range: { start: { line: number; character: number }; end: { line: number; character: number } } }[],
+      ) => {
+        const conv = (x: { line: number; character: number }) => new vscode.Position(x.line, x.character);
+        await vscode.commands.executeCommand(
+          'editor.action.showReferences',
+          vscode.Uri.parse(uri),
+          conv(position),
+          locations.map((l) => new vscode.Location(vscode.Uri.parse(l.uri), new vscode.Range(conv(l.range.start), conv(l.range.end)))),
+        );
+      },
+    ),
   );
 
   warnConflictingExtensions();

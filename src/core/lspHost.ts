@@ -5,12 +5,12 @@
  * Copyright (c) 2026 Juan Rossano. */
 
 import * as path from 'path';
-import type { Connection, InitializeResult, ServerCapabilities } from 'vscode-languageserver';
+import { ErrorCodes, ResponseError, type Connection, type InitializeResult, type ServerCapabilities } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { CodeAction, Diagnostic } from 'vscode-languageserver-types';
 import { ParsedFile } from './model';
 import { FileEntry, LayerInfo, SymbolIndex } from './index/symbolIndex';
-import { parseFile, ParseCache, scanRoots, ScanOptions } from './index/workspaceScanner';
+import { headersOnlyMatcher, parseFile, ParseCache, scanRoots, ScanOptions } from './index/workspaceScanner';
 import { DEFAULT_CALL_NAMES, parsePrg } from './parser/prgParser';
 import type { HostApi, RootSpec, VfpPlugin } from './plugin';
 import { buildCursorContext, CursorContext, Resolver } from './features/resolve';
@@ -28,8 +28,20 @@ import {
   workspaceSymbols,
 } from './features/navigation';
 import { documentLinks } from './features/documentLinks';
+import { findReferences } from './features/references';
+import { documentHighlights } from './features/documentHighlight';
+import { incomingCalls, outgoingCalls, prepareCallHierarchy } from './features/callHierarchy';
+import { inlayHints } from './features/inlayHints';
+import { codeLenses, SHOW_LOCATIONS_COMMAND } from './features/codeLens';
+import { foldingRanges } from './features/folding';
+import { prepareRename, renameEdits, renameWarning, RenameError } from './features/rename';
+import { selectionRanges } from './features/selectionRange';
+import { nativeSignature } from './data/nativeFunctions';
+import { completion, resolveCompletionItem } from './features/completion';
+import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from './features/noteDiagnostics';
 import { removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
 import { argumentTypeDiagnostics } from './features/argumentTypes';
+import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
 import { readPrg, splitLines } from './text/encoding';
 import { formatMs, readTraceMode, TraceMode, Tracer } from './trace';
 import { normalizePath, normalizeUri, uriToPath } from './uri';
@@ -44,6 +56,18 @@ export interface CoreSettings {
   documentSymbols: boolean;
   /** Advertir cuando el tipo de un argumento no coincide con el `AS` del parámetro. */
   argumentTypes: boolean;
+  /** Colorear por significado encima de la gramática TextMate. */
+  semanticTokens: boolean;
+  /** Incluir en Find References los usos de receptor desconocido, al final de la lista. */
+  referencesIncludeHeuristic: boolean;
+  /** Tipo deducido al final del lado izquierdo de una asignación. */
+  inlayHintTypes: boolean;
+  /** Nombre del parámetro antes de cada argumento. */
+  inlayHintParameterNames: boolean;
+  /** CodeLens de subclases y overrides. */
+  codeLens: boolean;
+  /** Reglas de la convención `NOTE` (N0–N6) y categorías de la plantilla `funcnote`. */
+  note: NoteSettings;
   /** Traza de tiempos en el canal de log del servidor. */
   trace: TraceMode;
 }
@@ -106,6 +130,17 @@ function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSetting
     fallbackComments: get('docstring.fallbackComments', true),
     documentSymbols: get('features.documentSymbols', true),
     argumentTypes: get('diagnostics.argumentTypes', true),
+    semanticTokens: get('semanticTokens.enabled', true),
+    referencesIncludeHeuristic: get('references.includeHeuristic', true),
+    inlayHintTypes: get('inlayHints.types', true),
+    inlayHintParameterNames: get('inlayHints.parameterNames', false),
+    codeLens: get('codeLens.enabled', true),
+    note: {
+      categories: get('note.categories', [] as string[]),
+      requireCategory: get('note.requireCategory', false),
+      checkAscii: get('note.checkAscii', true),
+      requireOnPublicMethods: get('note.requireOnPublicMethods', false),
+    },
     trace: readTraceMode(get('trace', 'off')),
   };
 }
@@ -121,9 +156,16 @@ export class LspHost {
   private readonly source: string;
   private documents = new Map<string, TextDocument>();
   private parsedByVersion = new Map<string, { version: number; parsed: ParsedFile }>();
+  /** Último resultado de `semanticTokens/full` por documento, para responder `/full/delta`. */
+  private tokensByUri = new Map<string, { resultId: string; data: number[] }>();
+  private tokensResultId = 0;
+  /** Matcher de `index.headersOnly`, armado al primer uso y descartado al cambiar la configuración. */
+  private headersGlob: ((relPath: string) => boolean) | undefined;
   private pending = new Map<string, NodeJS.Timeout>();
   private workspaceFolders: string[] = [];
   private storagePath: string | undefined;
+  /** El cliente sabe mostrar cambios a confirmar en la vista previa del rename. */
+  private changeAnnotations = false;
   private rawSettings: Record<string, unknown> = {};
   private settings: CoreSettings = readCoreSettings(undefined);
   private roots: RootSpec[] = [];
@@ -147,6 +189,7 @@ export class LspHost {
       connection,
       index: this.index,
       resolver: this.resolver,
+      plugins: () => this.plugins,
       settings: () => this.rawSettings,
       workspaceRoots: () => this.workspaceFolders,
       getText: (uri) => this.getText(uri),
@@ -192,6 +235,22 @@ export class LspHost {
       signatureHelpProvider: { triggerCharacters: ['(', ','], retriggerCharacters: [')'] },
       codeActionProvider: { codeActionKinds: ['quickfix'] },
       documentLinkProvider: {},
+      referencesProvider: true,
+      documentHighlightProvider: true,
+      callHierarchyProvider: true,
+      completionProvider: { triggerCharacters: ['.', '"', "'", '['], resolveProvider: true },
+      inlayHintProvider: true,
+      codeLensProvider: { resolveProvider: false },
+      foldingRangeProvider: true,
+      selectionRangeProvider: true,
+      renameProvider: { prepareProvider: true },
+    };
+    // Siempre se anuncia: al inicializar todavía no llegó la configuración del cliente. Si está
+    // apagada, los handlers devuelven vacío (igual que `documentSymbols`).
+    caps.semanticTokensProvider = {
+      legend: { tokenTypes: [...SEMANTIC_TOKEN_TYPES], tokenModifiers: [...SEMANTIC_TOKEN_MODIFIERS] },
+      full: { delta: true },
+      range: true,
     };
     for (const p of this.plugins) caps = { ...caps, ...(p.capabilities?.() ?? {}) };
     return caps;
@@ -210,6 +269,8 @@ export class LspHost {
       this.activeNote = active.note;
       // El proyecto activo va primero: lo usan las prioridades de capa, las soluciones y los generados.
       this.workspaceFolders = active.index > 0 ? [folders[active.index], ...folders.filter((_, i) => i !== active.index)] : folders;
+      // Sin esto, el cliente no sabe mostrar los cambios «a confirmar» del rename.
+      this.changeAnnotations = !!params.capabilities?.workspace?.workspaceEdit?.changeAnnotationSupport;
       return { capabilities: this.capabilities() };
     });
     c.onInitialized(async () => {
@@ -237,6 +298,7 @@ export class LspHost {
     c.onDidCloseTextDocument(async (p) => {
       const uri = normalizeUri(p.textDocument.uri);
       this.documents.delete(uri);
+      this.tokensByUri.delete(uri);
       this.parsedByVersion.delete(uri);
       c.sendDiagnostics({ uri: p.textDocument.uri, diagnostics: [] });
       if (uri.startsWith('file:')) await this.refreshFromDisk(uri);
@@ -298,7 +360,7 @@ export class LspHost {
             const s = pl.signatureFallback?.(callee, hasReceiver);
             if (s?.length) return s;
           }
-          return undefined;
+          return nativeSignature(callee, hasReceiver);
         };
         return signatureHelp(this.index, this.resolver, ctx, fallback) ?? null;
       }),
@@ -316,6 +378,127 @@ export class LspHost {
         // El archivo entero: el contexto se arma igual, con el cursor al principio.
         const ctx = await this.cursorContext(p.textDocument.uri, { line: 0, character: 0 });
         return ctx ? documentLinks(ctx, this.index) : [];
+      }),
+    );
+    c.onReferences(
+      t('references', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return [];
+        const target = this.resolver.resolveAt(ctx);
+        if (!target) return [];
+        const r = await findReferences(target, this.api, p.context.includeDeclaration, { includeHeuristic: this.settings.referencesIncludeHeuristic });
+        return [...r.exact, ...r.heuristic];
+      }),
+    );
+    c.onDocumentHighlight(
+      t('documentHighlight', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        return ctx ? documentHighlights(ctx, this.api) : [];
+      }),
+    );
+    c.languages.callHierarchy.onPrepare(
+      t('callHierarchy/prepare', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        return ctx ? prepareCallHierarchy(ctx, this.api) : [];
+      }),
+    );
+    c.languages.callHierarchy.onIncomingCalls(t('callHierarchy/incoming', (p) => incomingCalls(p.item, this.api)));
+    c.languages.callHierarchy.onOutgoingCalls(t('callHierarchy/outgoing', (p) => outgoingCalls(p.item, this.api)));
+    c.onCompletion(
+      t('completion', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        return ctx ? completion(ctx, { noteCategories: this.settings.note.categories }, this.api) : { isIncomplete: false, items: [] };
+      }),
+    );
+    // La doc (NOTE) se arma recién para el ítem que el usuario mira: la lista puede traer cientos.
+    c.onCompletionResolve(t('completionItem/resolve', (item) => resolveCompletionItem(item, this.api)));
+    c.languages.inlayHint.on(
+      t('inlayHint', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.range.start);
+        if (!ctx) return [];
+        return inlayHints(ctx, p.range, { types: this.settings.inlayHintTypes, parameterNames: this.settings.inlayHintParameterNames }, this.api);
+      }),
+    );
+    // Plegado y selección por estructura (E2.4). Un archivo que el índice no parsea entero no
+    // recibe rangos: VS Code sigue plegando por indentación, igual que se decidió para el coloreo.
+    c.onFoldingRanges(
+      t('foldingRange', async (p) => {
+        const ctx = await this.estructuraContext(p.textDocument.uri);
+        return ctx ? foldingRanges(ctx) : [];
+      }),
+    );
+    c.onSelectionRanges(
+      t('selectionRange', async (p) => {
+        const ctx = await this.estructuraContext(p.textDocument.uri);
+        if (!ctx) return [];
+        return selectionRanges(ctx, p.positions, foldingRanges(ctx));
+      }),
+    );
+    // Rename: locales y parámetros dentro de su método (P1.7), métodos y propiedades en toda la
+    // familia (P1.8). Lo que no se puede cambiar completo se rechaza con un mensaje, que es lo que
+    // el cliente muestra.
+    c.onPrepareRename(
+      t('prepareRename', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return null;
+        try {
+          return prepareRename(ctx, this.api);
+        } catch (e) {
+          return new ResponseError(ErrorCodes.InvalidRequest, (e as Error).message);
+        }
+      }),
+    );
+    c.onRenameRequest(
+      t('rename', async (p) => {
+        const ctx = await this.cursorContext(p.textDocument.uri, p.position);
+        if (!ctx) return null;
+        try {
+          const r = await renameEdits(ctx, p.newName, this.api, { annotations: this.changeAnnotations });
+          // El protocolo no tiene dónde poner avisos en la respuesta, así que van aparte: lo que el
+          // rename encontró y no tocó (generados, stubs, VCX) y los repos consumidores sin abrir.
+          const aviso = renameWarning(r, this.settings.downstreamRoots.length === 0);
+          if (aviso) c.window.showWarningMessage(aviso);
+          return r.edit;
+        } catch (e) {
+          if (e instanceof RenameError) return new ResponseError(ErrorCodes.InvalidRequest, e.message);
+          throw e;
+        }
+      }),
+    );
+    c.onCodeLens(
+      t('codeLens', async (p) => {
+        if (!this.settings.codeLens) return [];
+        const parsed = await this.parsedFor(normalizeUri(p.textDocument.uri));
+        return parsed ? codeLenses(parsed, this.api, `${this.prefix}.showLocations`) : [];
+      }),
+    );
+    // Semantic tokens (E2.3). `/range` es lo que pide el editor para lo visible: es el camino caliente.
+    c.languages.semanticTokens.on(
+      t('semanticTokens/full', async (p) => {
+        const data = await this.encodedTokens(p.textDocument.uri);
+        if (!data) return { data: [] };
+        const resultId = String(++this.tokensResultId);
+        this.tokensByUri.set(normalizeUri(p.textDocument.uri), { resultId, data });
+        return { resultId, data };
+      }),
+    );
+    c.languages.semanticTokens.onDelta(
+      t('semanticTokens/delta', async (p) => {
+        const uri = normalizeUri(p.textDocument.uri);
+        const data = await this.encodedTokens(uri);
+        if (!data) return { data: [] };
+        const previous = this.tokensByUri.get(uri);
+        const resultId = String(++this.tokensResultId);
+        this.tokensByUri.set(uri, { resultId, data });
+        // Sin el resultado anterior que cita el cliente no hay contra qué diferenciar: va completo.
+        if (!previous || previous.resultId !== p.previousResultId) return { resultId, data };
+        return { resultId, edits: tokensDelta(previous.data, data) };
+      }),
+    );
+    c.languages.semanticTokens.onRange(
+      t('semanticTokens/range', async (p) => {
+        const data = await this.encodedTokens(p.textDocument.uri, p.range);
+        return { data: data ?? [] };
       }),
     );
     c.languages.typeHierarchy.onPrepare(
@@ -337,6 +520,10 @@ export class LspHost {
         for (const d of p.context.diagnostics) {
           const fix = removeSemicolonFix(p.textDocument.uri, d, lines[d.range.start.line] ?? '');
           if (fix) actions.push(fix);
+        }
+        if (text !== undefined) {
+          const ctx = await this.cursorContext(uri, p.range.start);
+          actions.push(...noteCodeActions(p.textDocument.uri, p.context.diagnostics, p.range, text, ctx, this.settings.note));
         }
         for (const pl of this.plugins) {
           if (pl.codeActions) actions.push(...(await pl.codeActions(p.textDocument.uri, p.context.diagnostics, p.range, this.api)));
@@ -369,6 +556,7 @@ export class LspHost {
       this.rawSettings = {};
     }
     this.settings = readCoreSettings(this.rawSettings[this.section] as Record<string, unknown> | undefined);
+    this.headersGlob = undefined;
     this.tracer.setMode(this.settings.trace);
   }
 
@@ -422,13 +610,7 @@ export class LspHost {
       maxFileSizeKB: this.settings.maxFileSizeKB,
       callNames: this.callNames(),
       fallbackComments: this.settings.fallbackComments,
-      parseHint: (p) => {
-        for (const pl of this.plugins) {
-          const h = pl.parseHint?.(p, this.api);
-          if (h) return h;
-        }
-        return undefined;
-      },
+      parseHint: (p) => this.parseHint(p),
       cache: this.cache,
     };
   }
@@ -606,6 +788,54 @@ export class LspHost {
     })();
   }
 
+  /**
+   * ¿El índice parsea este archivo solo por encabezados, o no lo parsea? Las tres razones del
+   * escaneo: lo dice un plugin (generados), coincide con `index.headersOnly`, o pasa de
+   * `index.maxFileSizeKB`.
+   */
+  /** Contexto del archivo entero para plegado y selección, o undefined si no se le dan rangos. */
+  private async estructuraContext(rawUri: string): Promise<CursorContext | undefined> {
+    const uri = normalizeUri(rawUri);
+    const text = await this.getText(uri);
+    if (text === undefined || this.sinModeloCompleto(uri, text)) return undefined;
+    return this.cursorContext(rawUri, { line: 0, character: 0 });
+  }
+
+  private sinModeloCompleto(uri: string, text: string): boolean {
+    if (!uri.startsWith('file:')) return false;
+    const filePath = uriToPath(uri);
+    const hint = this.parseHint(filePath);
+    if (hint?.skip) return true;
+    if (hint?.headersOnly !== undefined) return hint.headersOnly;
+    if (text.length > this.settings.maxFileSizeKB * 1024) return true;
+    this.headersGlob ??= headersOnlyMatcher(this.settings.headersOnly);
+    return this.headersGlob(normalizePath(filePath));
+  }
+
+  /** Qué dice el primer plugin que opine sobre cómo parsear este archivo. */
+  private parseHint(filePath: string): { headersOnly?: boolean; skip?: boolean } | undefined {
+    for (const pl of this.plugins) {
+      const h = pl.parseHint?.(filePath, this.api);
+      if (h) return h;
+    }
+    return undefined;
+  }
+
+  /** Tokens codificados de un documento, o de `range` (lo visible). `undefined` si está apagado o no se puede leer. */
+  private async encodedTokens(rawUri: string, range?: { start: { line: number; character: number }; end: { line: number; character: number } }): Promise<number[] | undefined> {
+    if (!this.settings.semanticTokens) return undefined;
+    const uri = normalizeUri(rawUri);
+    const text = await this.getText(uri);
+    if (text === undefined) return undefined;
+    // Un archivo que el índice no parsea entero no se colorea por significado: el color sería a
+    // medias, porque el índice no tiene sus símbolos, y son justo los que rompían el presupuesto
+    // de `/range` (2 MB y miles de identificadores por pantalla). Queda el color de la gramática.
+    if (this.sinModeloCompleto(uri, text)) return undefined;
+    const ctx = await this.cursorContext(rawUri, { line: 0, character: 0 });
+    if (!ctx) return undefined;
+    return encodeTokens(semanticTokens(ctx, this.resolver, range));
+  }
+
   async getText(uri: string): Promise<string | undefined> {
     const key = normalizeUri(uri);
     const doc = this.documents.get(key);
@@ -648,12 +878,18 @@ export class LspHost {
     };
     lap('parse');
     const entry: FileEntry = { uri, parsed, layer: this.layerFor(uriToPath(uri)) };
-    let base = parsed.diagnostics;
+    let base = reclassifyNoteDiagnostics(parsed.diagnostics, parsed);
     for (const pl of this.plugins) if (pl.transformDiagnostics) base = pl.transformDiagnostics(base, entry, this.api);
     const diagnostics: Diagnostic[] = base.map((d) => toLspDiagnostic(d, this.source));
     lap('core');
     const text = doc.getText();
     const lines = splitLines(text);
+    try {
+      for (const d of noteDiagnostics(entry, lines, this.settings.note, this.index)) diagnostics.push(toLspDiagnostic(d, this.source));
+    } catch (e) {
+      this.connection.console.error(`NOTE: ${(e as Error).message}`);
+    }
+    lap('note');
     if (this.settings.argumentTypes) {
       try {
         for (const d of argumentTypeDiagnostics(uri, text, parsed, this.index, this.resolver, entry.layer)) diagnostics.push(toLspDiagnostic(d, this.source));

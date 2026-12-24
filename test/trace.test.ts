@@ -42,7 +42,11 @@ function fakeConnection(progress?: { bar: FakeBar; delayMs?: number; never?: boo
     );
   const base: Record<string, unknown> = {
     console: { log: (m: string) => log.push(m), error: (m: string) => log.push(m), warn: () => undefined, info: () => undefined },
-    languages: { typeHierarchy: sub('typeHierarchy'), inlayHint: sub('inlayHint'), callHierarchy: sub('callHierarchy') },
+    // Catch-all: cada namespace de `languages` (typeHierarchy, semanticTokens, …) se arma al pedirlo,
+    // para que agregar uno nuevo en el núcleo no rompa este doble.
+    languages: new Proxy({} as Record<string, unknown>, {
+      get: (t, prop: string) => (t[prop] ??= sub(prop)),
+    }),
     workspace: { getConfiguration: async () => [] },
     window: { createWorkDoneProgress },
     sendDiagnostics: () => undefined,
@@ -137,8 +141,20 @@ describe('P1.0: handlers del núcleo', () => {
     await handlers.get('onDocumentSymbol')!(params);
     await handlers.get('onSignatureHelp')!(params);
     await handlers.get('typeHierarchy.onPrepare')!(params);
+    await handlers.get('onReferences')!({ ...params, context: { includeDeclaration: true } });
+    await handlers.get('onDocumentHighlight')!(params);
+    await handlers.get('callHierarchy.onPrepare')!(params);
     const timing = log.filter((l) => l.startsWith('[timing]'));
-    expect(timing.map((l) => l.split(' ')[1])).toEqual(['hover', 'definition', 'documentSymbol', 'signatureHelp', 'typeHierarchy/prepare']);
+    expect(timing.map((l) => l.split(' ')[1])).toEqual([
+      'hover',
+      'definition',
+      'documentSymbol',
+      'signatureHelp',
+      'typeHierarchy/prepare',
+      'references',
+      'documentHighlight',
+      'callHierarchy/prepare',
+    ]);
     for (const l of timing) expect(l).toMatch(/ \d+(\.\d+)? ms mensajes\.prg$/);
   });
 

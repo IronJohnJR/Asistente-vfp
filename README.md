@@ -18,8 +18,18 @@ Es la versión **genérica**: sirve para cualquier sistema VFP, no depende de ni
 | **Hover** | Firma, docstring `NOTE` en Markdown, jerarquía, subclases y procedencia. Si un método no tiene `NOTE`, muestra el del ancestro más cercano ("Doc heredada de X") o, como respaldo, los comentarios `*` / `*!*` / `&&` de encima. |
 | **Signature Help** | Al abrir `(` muestra los parámetros con la descripción del `NOTE`. El parámetro actual avanza con cada `,`, sin contar comas de strings, llamadas anidadas o subíndices, y funciona con llamadas partidas por `;`. |
 | **Document Links** | Subraya y vuelve clicables las referencias a archivos: `#INCLUDE archivo.h` (primero el `.h` de al lado, después el que encuentra por nombre), `OF lib.prg` en `define class`, en `local … as` y en `newobject("X", "lib.prg")`, `SET PROCEDURE TO a, b ADDITIVE`, `SET CLASSLIB TO` y `DO archivo`. No linkea `DO FORM` (el `.scx` es binario) ni lo que no esté indexado; con varios archivos del mismo nombre abre el de la carpeta más prioritaria y lo dice en el tooltip. |
+| **Completion** | Miembros después de un punto cuando se conoce el tipo del receptor (con la visibilidad que corresponde: `protected` solo dentro de la jerarquía, `hidden` solo en la propia clase), y al escribir una palabra suelta: locales y parámetros del método, miembros propios y heredados —que insertan `this.` o `.` dentro de un `WITH THIS`—, clases y tipos después de `AS` (completando el `OF lib.prg`), procedimientos del índice y funciones nativas de VFP. La documentación del ítem se arma recién al mirarlo. |
+| **Plantillas al escribir** | `define class`, `function`, `procedure` y `funcnote` según dónde esté el cursor: dentro de una clase salen como método, con su indentación. Un plugin puede fijar el separador y la sangría de su framework. |
+| **Shift+F12** (Find References) | Usos de una clase, un método, una propiedad, una variable o un procedimiento en todo el workspace, incluidos los literales de `createobject("X")`. Los usos de receptor desconocido van al final y se pueden sacar con `vfp.references.includeHeuristic`. |
+| **Document Highlight** | Resalta el símbolo bajo el cursor en el archivo, distinguiendo lectura de escritura. Una local se resalta solo dentro de su método. |
+| **Call Hierarchy** | Llamadas entrantes y salientes de un método o un procedimiento, con los `dodefault()` de los overrides. |
+| **Inlay Hints** | El tipo deducido al final del lado izquierdo de una asignación (`loX‹: Clase› = …`) y, si se pide, el nombre del parámetro antes de cada argumento. |
+| **CodeLens** | Sobre una clase, cuántas subclases tiene; sobre un método, cuántos overrides y a qué ancestro redefine. Al hacer clic, la lista se abre en un *peek*. |
+| **Tipos deducidos** | Una variable o una propiedad sin `AS` toma la clase de lo último que se le asignó: `createobject()`, `newobject()` o una llamada con tipo de retorno. `this.oX = …` se busca en la clase y en sus ancestros, también dentro de un `WITH THIS`. |
 | **Semantic Tokens** | Colorea por significado encima de la gramática: clases, métodos, propiedades, variables, parámetros, procedimientos y constantes `#define`. Marca `declaration` en la definición y `deprecated` en lo que tenga `NOTE` `[Obsoleto]`. `_screen` y las globales con tipo conocido van como `defaultLibrary`. **Solo colorea lo que resuelve con certeza:** un miembro de receptor desconocido se deja sin color, porque un color afirma algo. Responde `/full`, `/range` (lo visible) y `/full/delta`. No colorea los archivos que el índice no parsea enteros (más grandes que `vfp.index.maxFileSizeKB` o que coincidan con `vfp.index.headersOnly`): ahí no tiene los símbolos, y queda el color de la gramática. |
-| **Diagnósticos** | **D1** `NOTE` huérfano (warning). **D2** comentario cuya última línea termina en `;` y se come la declaración siguiente (error, con *quick fix* "Quitar el ';' final"). |
+| **Diagnósticos** | **D1** `NOTE` huérfano (warning). **D2** comentario cuya última línea termina en `;` y se come la declaración siguiente (error, con *quick fix* "Quitar el ';' final"). Y las reglas de la convención `NOTE`, **N0** a **N6** (ver abajo). |
+| **Tipo de los argumentos** | `argTypeMismatch` avisa cuando un argumento no coincide con el `AS` del parámetro: *"Tipo incorrecto: se esperaba Character y se recibió Numeric"*. Solo con tipos inequívocos (literales `"…"`, `'…'`, `[…]`, números, `.T.`/`.F.`, fechas `{^…}`, y variables o parámetros con `AS`) y llamadas resueltas sin heurística. Los numéricos son compatibles entre sí, `Date` con `DateTime` y `Character` con `String`/`Memo`/`Varchar`. `.NULL.` y los parámetros sin `AS` o `Variant` aceptan cualquier cosa; un parámetro de clase acepta cualquier objeto; un `AS` con un tipo desconocido no se valida. |
+| **Quick fixes de `NOTE`** | Poner una de las categorías configuradas, agregar a `Parametros:` los que faltan (respetando los `;` y la indentación del bloque) y generar el `NOTE` completo desde la firma. |
 | **Snippets** | `note`, `notes`, `funcnote`. |
 
 ## Docstrings `NOTE`
@@ -43,6 +53,21 @@ function ObtenerLista( tcEntidad as String, tcAtributo as String ) as String
 - **Asociación:** el bloque documenta la primera declaración que lo sigue (`function`, `procedure`, `define class` o una propiedad). Entre medio solo puede haber líneas en blanco, separadores `*---` o etiquetas `*-- @tag`.
 - ⚠️ Todas las líneas menos la última terminan en `;`. Si la última también termina en `;`, VFP toma la línea siguiente como parte del comentario y **la función desaparece**. La extensión lo marca como error (D2).
 
+### Reglas
+
+La extensión valida la convención. Con la configuración por defecto **no exige nada** más que ASCII: cada
+equipo decide cuánto pedir.
+
+| | Regla | Por defecto |
+|---|---|---|
+| **N0** | Lo marcado `[Obsoleto]` se muestra tachado en su declaración y en sus usos. | siempre |
+| **N1** | El `NOTE` empieza con una categoría de `vfp.note.categories`. | apagada (lista vacía) |
+| **N2** | Los parámetros de `Parametros:` coinciden con los de la firma, en los dos sentidos. | siempre |
+| **N3** | Hay `Retorna:` si el método declara un tipo de retorno, y no lo hay si declara `as Void`. | siempre |
+| **N4** | Un `NOTE` dentro del cuerpo de una función: `NOTE` se reserva para documentar declaraciones. | siempre |
+| **N5** | El `NOTE` no tiene caracteres fuera de ASCII. | encendida |
+| **N6** | Los métodos públicos de una clase con descendientes tienen `NOTE`. | apagada |
+
 ## Configuración
 
 | Clave | Por defecto | Para qué |
@@ -56,6 +81,15 @@ function ObtenerLista( tcEntidad as String, tcAtributo as String ) as String
 | `vfp.features.documentSymbols` | `true` | Apagarlo si otra extensión ya da el Outline y se ve duplicado. |
 | `vfp.conflictingExtensions` | `[]` | Ids de extensiones que compiten con esta. Si alguna está instalada, se avisa al activar. |
 | `vfp.semanticTokens.enabled` | `true` | Colorear por significado. VS Code necesita además `editor.semanticHighlighting.enabled`. |
+| `vfp.references.includeHeuristic` | `true` | Incluir en Find References los usos de receptor desconocido, al final. |
+| `vfp.inlayHints.types` | `true` | Tipo deducido al final del lado izquierdo de una asignación. |
+| `vfp.inlayHints.parameterNames` | `false` | Nombre del parámetro antes de cada argumento. |
+| `vfp.codeLens.enabled` | `true` | Subclases y overrides sobre la declaración. |
+| `vfp.diagnostics.argumentTypes` | `true` | Avisar cuando un argumento no coincide con el `AS` del parámetro (`argTypeMismatch`). |
+| `vfp.note.categories` | `[]` | Categorías válidas del `NOTE`. También son las que ofrece la plantilla `funcnote`. |
+| `vfp.note.requireCategory` | `false` | Exigir categoría (N1). |
+| `vfp.note.checkAscii` | `true` | Avisar si el `NOTE` tiene caracteres fuera de ASCII (N5). |
+| `vfp.note.requireOnPublicMethods` | `false` | Pedir `NOTE` en los métodos públicos de una clase base (N6). |
 | `vfp.trace.server` | `"off"` | Traza del protocolo LSP en el panel de salida (para diagnosticar problemas). |
 
 El núcleo también lee la clave `trace` de su sección de configuración (`"timing"` registra en el canal del servidor, con el prefijo `[timing]`, cuánto tardó cada request, cada recálculo de diagnósticos y el indexado). Esta extensión no la declara todavía, porque `vfp.trace` ya está ocupada por `vfp.trace.server`; la declara la extensión que lo especializa, bajo su propia sección de configuración.
@@ -69,6 +103,7 @@ Los `.prg` se leen siempre como **Windows-1252**. El índice se guarda en una ca
 - Otra extensión que registre el lenguaje `foxpro` puede duplicar el Outline: apagar `vfp.features.documentSymbols`.
 - Los semantic tokens se pintan **encima** de la gramática TextMate, que sigue funcionando sola: si se apagan, el color vuelve a ser el de la gramática.
 - Una extensión que tome F12 choca con Go to Definition.
+- Otra extensión que autocomplete `.prg` duplica los ítems: conviene dejar una sola.
 - Una extensión construida sobre este núcleo ya incluye todo lo de esta: no conviene instalar las dos a la vez.
 - Para que se avise al activar, declarar los ids de esas extensiones en `vfp.conflictingExtensions`.
 
@@ -94,11 +129,26 @@ VFP_BENCH_ROOT=c:/ruta/a/un/sistema/vfp npx vitest run test/bench.test.ts
   - `text/`: lectura 1252, scanner de strings/comentarios, líneas lógicas (`;`).
   - `parser/`: parser PRG tolerante, parser `NOTE`, Markdown.
   - `index/`: índice de símbolos por capas, escaneo y cache.
-  - `features/`: resolución bajo el cursor y providers LSP.
-  - `plugin.ts`: puntos de extensión (capas, resolución de tipos y strings, diagnósticos, hover, code actions).
+  - `features/`: resolución bajo el cursor, inferencia por asignación y providers LSP (completion, referencias, highlight, call hierarchy, inlay hints, CodeLens, semantic tokens, diagnósticos de `NOTE`).
+  - `data/`: catálogo de funciones nativas de VFP.
+  - `plugin.ts`: puntos de extensión (capas, resolución de tipos y de strings, inferencia de asignaciones, completion, diagnósticos, hover, CodeLens, estilo de plantillas, code actions).
   - `lspHost.ts`: conecta todo al protocolo LSP.
 - `src/server/server.ts`: servidor genérico (núcleo sin plugins).
 - `src/client/extension.ts`: cliente VS Code.
+
+## Roadmap
+
+En orden, lo que sigue:
+
+- **Variables no declaradas:** avisar cuando se usa una variable que no está en ningún `LOCAL`, `LPARAMETERS`
+  ni `PRIVATE` del método.
+- **Chequeo de tipos al asignar:** la misma comparación que ya hace `argTypeMismatch` con los argumentos,
+  aplicada a `loX = …` cuando `loX` se declaró con `AS`.
+- **Rename** de locales, parámetros, métodos y propiedades, con la jerarquía al día.
+- **Folding y selection range** por estructura del lenguaje.
+- **Overrides al escribir `function`** dentro de una subclase: ofrecer los métodos del padre con su firma.
+- **Reglas de estilo configurables:** método más largo que N líneas y anidamiento de condicionales más
+  profundo que N niveles.
 
 ## Autoría y licencia
 

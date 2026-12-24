@@ -16,7 +16,7 @@ import { nativeFunction, nativeFunctionsWithPrefix, nativeSignature } from '../s
 import { definitionWithLocals, documentSymbols, implementationLocations, typeDefinitionLocations } from '../src/core/features/navigation';
 import { documentLinks } from '../src/core/features/documentLinks';
 import { removeSemicolonFix, toLspDiagnostic } from '../src/core/features/diagnostics';
-import { ARG_TYPE_MISMATCH, argumentTypeDiagnostics, typeGroup } from '../src/core/features/argumentTypes';
+import { ARG_TYPE_MISMATCH, argumentDiagnostics, DODEFAULT_ARITY, typeGroup } from '../src/core/features/argumentTypes';
 import type { HostApi } from '../src/core/plugin';
 import { FIXTURES, posOf } from './helpers';
 
@@ -46,6 +46,7 @@ function load(dir: string, layer: LayerInfo): void {
 beforeAll(() => {
   load('base', WS);
   load('misc', MISC);
+  load('herencia', WS);
   load('productoA', DOWN('productoA', 0));
   load('productoB', DOWN('productoB', 1));
   load('productoC', DOWN('productoC', 2));
@@ -142,12 +143,62 @@ describe('signature help', () => {
   });
 });
 
+describe('P2.3 (A1): más argumentos que parámetros en dodefault()', () => {
+  const HIJA = 'herencia/Hija.prg';
+  /** Escribe un método entero dentro de la clase Hija y devuelve los avisos A1. */
+  const avisos = (metodo: string, checks = { types: false, dodefaultArguments: true }) => {
+    const text = texts.get(HIJA)!.replace('\t&& AQUI', metodo);
+    const uri = pathToUri(path.join(FIXTURES, HIJA));
+    return argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, WS, checks);
+  };
+  // Abuela.Armar( tcModo, tnVeces ) recibe dos.
+  const TRES = '\tfunction Armar( tcA as String, tnB as Integer, tlC as Boolean ) as Boolean\n\t\treturn dodefault( tcA, tnB, tlC )\n\tendfunc';
+
+  it('avisa, como advertencia y con código A1, cuando se pasan de más', () => {
+    const d = avisos(TRES);
+    expect(d).toHaveLength(1);
+    expect(d[0].severity).toBe('warning');
+    expect(d[0].code).toBe(DODEFAULT_ARITY);
+    expect(d[0].message).toBe('Más argumentos que parámetros: Abuela.Armar recibe 2 y se le pasan 3.');
+    expect(toLspDiagnostic(d[0]).severity).toBe(DiagnosticSeverity.Warning);
+  });
+
+  it('el rango son los argumentos de más', () => {
+    const text = texts.get(HIJA)!.replace('\t&& AQUI', TRES);
+    const d = avisos(TRES)[0];
+    expect(d.range.start).toEqual(posOf(text, 'tlC )', 1));
+    expect(d.range.end.character - d.range.start.character).toBe('tlC'.length);
+  });
+
+  it('no avisa si se pasan menos o los justos: los que faltan llegan como .F.', () => {
+    expect(avisos('\tfunction Armar( tcA as String ) as Boolean\n\t\treturn dodefault( tcA )\n\tendfunc')).toEqual([]);
+    expect(avisos('\tfunction Armar( tcA as String, tnB as Integer ) as Boolean\n\t\treturn dodefault( tcA, tnB )\n\tendfunc')).toEqual([]);
+    expect(avisos('\tfunction Armar( tcA as String ) as Boolean\n\t\treturn dodefault()\n\tendfunc')).toEqual([]);
+  });
+
+  it('no avisa si el padre no se resuelve ni si algún argumento usa una macro', () => {
+    expect(avisos('\tfunction Inventado( tcA as String ) as Void\n\t\tdodefault( tcA, tcA, tcA )\n\tendfunc')).toEqual([]);
+    expect(avisos('\tfunction Armar( tcA as String ) as Boolean\n\t\treturn dodefault( tcA, tcA, &tcA )\n\tendfunc')).toEqual([]);
+    // Fuera de una clase no hay padre.
+    const rel = 'misc/Firmas.prg';
+    const text = texts.get(rel)!.replace('return tcA + tcB + tcC', 'return dodefault( tcA, tcB, tcC )');
+    const uri = pathToUri(path.join(FIXTURES, rel));
+    expect(argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC, { types: false, dodefaultArguments: true })).toEqual([]);
+  });
+
+  it('cada chequeo va con su setting, en el mismo recorrido', () => {
+    expect(avisos(TRES, { types: false, dodefaultArguments: false })).toEqual([]);
+    // Encendidos los dos, A1 sigue saliendo: comparten el recorrido pero no se pisan.
+    expect(avisos(TRES, { types: true, dodefaultArguments: true }).some((d) => d.code === DODEFAULT_ARITY)).toBe(true);
+  });
+});
+
 describe('H5: tipo de argumento frente al AS del parámetro', () => {
   const rel = 'misc/TiposArgumento.prg';
   const diags = () => {
     const text = texts.get(rel)!;
     const uri = pathToUri(path.join(FIXTURES, rel));
-    return argumentTypeDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC);
+    return argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC, { types: true, dodefaultArguments: false });
   };
   const lineOf = (needle: string) => posOf(texts.get(rel)!, needle).line;
   const at = (line: number) => diags().filter((d) => d.range.start.line === line);

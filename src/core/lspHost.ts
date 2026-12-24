@@ -40,7 +40,7 @@ import { nativeSignature } from './data/nativeFunctions';
 import { completion, resolveCompletionItem } from './features/completion';
 import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from './features/noteDiagnostics';
 import { removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
-import { argumentTypeDiagnostics } from './features/argumentTypes';
+import { argumentDiagnostics } from './features/argumentTypes';
 import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
 import { readPrg, splitLines } from './text/encoding';
 import { formatMs, readTraceMode, TraceMode, Tracer } from './trace';
@@ -56,6 +56,8 @@ export interface CoreSettings {
   documentSymbols: boolean;
   /** Advertir cuando el tipo de un argumento no coincide con el `AS` del parámetro. */
   argumentTypes: boolean;
+  /** Advertir cuando un `dodefault()` pasa más argumentos que los que recibe el método del padre (A1). */
+  dodefaultArguments: boolean;
   /** Colorear por significado encima de la gramática TextMate. */
   semanticTokens: boolean;
   /** Incluir en Find References los usos de receptor desconocido, al final de la lista. */
@@ -130,6 +132,7 @@ function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSetting
     fallbackComments: get('docstring.fallbackComments', true),
     documentSymbols: get('features.documentSymbols', true),
     argumentTypes: get('diagnostics.argumentTypes', true),
+    dodefaultArguments: get('diagnostics.dodefaultArguments', true),
     semanticTokens: get('semanticTokens.enabled', true),
     referencesIncludeHeuristic: get('references.includeHeuristic', true),
     inlayHintTypes: get('inlayHints.types', true),
@@ -890,13 +893,16 @@ export class LspHost {
       this.connection.console.error(`NOTE: ${(e as Error).message}`);
     }
     lap('note');
-    if (this.settings.argumentTypes) {
+    const argChecks = { types: this.settings.argumentTypes, dodefaultArguments: this.settings.dodefaultArguments };
+    if (argChecks.types || argChecks.dodefaultArguments) {
       try {
-        for (const d of argumentTypeDiagnostics(uri, text, parsed, this.index, this.resolver, entry.layer)) diagnostics.push(toLspDiagnostic(d, this.source));
+        for (const d of argumentDiagnostics(uri, text, parsed, this.index, this.resolver, entry.layer, argChecks)) {
+          diagnostics.push(toLspDiagnostic(d, this.source));
+        }
       } catch (e) {
-        this.connection.console.error(`Tipos de argumento: ${(e as Error).message}`);
+        this.connection.console.error(`Argumentos: ${(e as Error).message}`);
       }
-      lap('argumentTypes');
+      lap('argumentos');
     }
     for (const pl of this.plugins) {
       try {

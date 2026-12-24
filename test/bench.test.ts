@@ -7,6 +7,7 @@ import { buildCursorContext, Resolver } from '../src/core/features/resolve';
 import { semanticTokens } from '../src/core/features/semanticTokens';
 import { foldingRanges } from '../src/core/features/folding';
 import { completion, templateCompletion } from '../src/core/features/completion';
+import { argumentDiagnostics, DODEFAULT_ARITY } from '../src/core/features/argumentTypes';
 import { parsePrg } from '../src/core/parser/prgParser';
 import { readPrgSync } from '../src/core/text/encoding';
 import { pathToUri } from '../src/core/uri';
@@ -224,5 +225,46 @@ describe.skipIf(!root)('bench', () => {
     console.log(`peor caso: ${peor} ms (presupuesto al escribir: 100 ms)`);
     expect(peor).toBeLessThanOrEqual(100);
     expect(medidos).toBeGreaterThan(0);
+  }, 600_000);
+
+  /**
+   * P2.3: A1 va en el mismo recorrido que H5, pero obliga a resolver todos los `dodefault(` aunque ningún
+   * argumento tenga tipo inequívoco, que antes se salteaba. Entra en el presupuesto de diagnósticos al
+   * editar (300 ms con el debounce actual). Se miden los archivos más grandes que el servidor analiza.
+   */
+  it('diagnósticos de argumentos (H5 + A1) en los archivos más grandes', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+    const resolver = new Resolver(index, () => [], () => ({}) as HostApi);
+
+    const archivos = [...index.allFiles()]
+      .map((f) => {
+        const p = decodeURIComponent(f.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' '));
+        let size = 0;
+        try {
+          size = fs.statSync(p).size;
+        } catch {
+          /* fuera del disco: se saltea */
+        }
+        return { uri: f.uri, path: p, size };
+      })
+      .filter((f) => f.size > 0 && f.size <= SCAN.maxFileSizeKB * 1024)
+      .sort((a, b) => b.size - a.size)
+      .slice(0, 5);
+
+    let peor = 0;
+    for (const f of archivos) {
+      const text = readPrgSync(f.path);
+      const parsed = parsePrg(text, f.uri);
+      const t0 = Date.now();
+      const d = argumentDiagnostics(f.uri, text, parsed, index, resolver, LAYER, { types: true, dodefaultArguments: true });
+      const ms = Date.now() - t0;
+      peor = Math.max(peor, ms);
+      const a1 = d.filter((x) => x.code === DODEFAULT_ARITY).length;
+      console.log(`${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  argumentos ${ms} ms  (${d.length} avisos, ${a1} de A1)`);
+    }
+    console.log(`peor caso: ${peor} ms (presupuesto de diagnósticos al editar: 300 ms)`);
+    expect(peor).toBeLessThanOrEqual(300);
+    expect(archivos.length).toBeGreaterThan(0);
   }, 600_000);
 });

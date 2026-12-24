@@ -122,6 +122,11 @@
           "default": true,
           "markdownDescription": "Si un método no tiene `NOTE`, mostrar en el hover los comentarios `*`, `*!*` o `&&` que están justo encima."
         },
+        "vfp.diagnostics.dodefaultArguments": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Advertir cuando un `dodefault()` pasa más argumentos que los que recibe el método del padre: pasar de más da error en tiempo de ejecución. Código `A1`."
+        },
         "vfp.diagnostics.argumentTypes": {
           "type": "boolean",
           "default": true,

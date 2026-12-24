@@ -16,6 +16,12 @@
       "end": "^\\s*(?:enddefine|endfunc|endproc)\\b"
     }
   },
+  "onEnterRules": [
+    {
+      "beforeText": { "pattern": "^\\s*note\\b.*;\\s*$", "flags": "i" },
+      "action": { "indent": "none", "appendText": "\t\t" }
+    }
+  ],
   "indentationRules": {
     "increaseIndentPattern": {
       "pattern": "^\\s*(define\\s+class|((protected|hidden)\\s+)?(function|procedure)|if|else|do\\s+case|case|otherwise|for|do\\s+while|scan|with|try|catch|finally|text)\\b(?!\\s*=).*$",

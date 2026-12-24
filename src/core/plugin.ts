@@ -134,6 +134,13 @@ export interface VfpPlugin {
    */
   excludeFromSearch?(uri: string, api: HostApi): boolean;
   /**
+   * Por qué este archivo no se puede editar en un refactor (rename), o undefined si sí se puede.
+   * Devuelve el motivo y no un booleano porque el aviso lo escribe quien sabe: el núcleo nombra lo
+   * de Visual FoxPro (una clase VCX, un archivo leído solo por encabezados) y el plugin lo suyo.
+   * El texto se usa tal cual en un aviso, en plural y en minúscula: "código generado", "un stub".
+   */
+  readOnly?(uri: string, api: HostApi): string | undefined;
+  /**
    * Ítems de completion que el núcleo no puede conocer: globales del framework, archivos generados.
    * Se suman a los del núcleo (locales, miembros, procedimientos, tipos), con el mismo `add` que respeta
    * el tope y los duplicados. El orden es por `sortText`: 1 locales, 2 miembros, 3 globales,

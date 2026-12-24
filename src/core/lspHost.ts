@@ -33,6 +33,8 @@ import { documentHighlights } from './features/documentHighlight';
 import { incomingCalls, outgoingCalls, prepareCallHierarchy } from './features/callHierarchy';
 import { inlayHints } from './features/inlayHints';
 import { codeLenses, SHOW_LOCATIONS_COMMAND } from './features/codeLens';
+import { foldingRanges } from './features/folding';
+import { selectionRanges } from './features/selectionRange';
 import { nativeSignature } from './data/nativeFunctions';
 import { completion, resolveCompletionItem } from './features/completion';
 import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from './features/noteDiagnostics';
@@ -236,6 +238,8 @@ export class LspHost {
       completionProvider: { triggerCharacters: ['.', '"', "'", '['], resolveProvider: true },
       inlayHintProvider: true,
       codeLensProvider: { resolveProvider: false },
+      foldingRangeProvider: true,
+      selectionRangeProvider: true,
     };
     // Siempre se anuncia: al inicializar todavía no llegó la configuración del cliente. Si está
     // apagada, los handlers devuelven vacío (igual que `documentSymbols`).
@@ -407,6 +411,21 @@ export class LspHost {
         const ctx = await this.cursorContext(p.textDocument.uri, p.range.start);
         if (!ctx) return [];
         return inlayHints(ctx, p.range, { types: this.settings.inlayHintTypes, parameterNames: this.settings.inlayHintParameterNames }, this.api);
+      }),
+    );
+    // Plegado y selección por estructura (E2.4). Un archivo que el índice no parsea entero no
+    // recibe rangos: VS Code sigue plegando por indentación, igual que se decidió para el coloreo.
+    c.onFoldingRanges(
+      t('foldingRange', async (p) => {
+        const ctx = await this.estructuraContext(p.textDocument.uri);
+        return ctx ? foldingRanges(ctx) : [];
+      }),
+    );
+    c.onSelectionRanges(
+      t('selectionRange', async (p) => {
+        const ctx = await this.estructuraContext(p.textDocument.uri);
+        if (!ctx) return [];
+        return selectionRanges(ctx, p.positions, foldingRanges(ctx));
       }),
     );
     c.onCodeLens(
@@ -737,6 +756,14 @@ export class LspHost {
    * escaneo: lo dice un plugin (generados), coincide con `index.headersOnly`, o pasa de
    * `index.maxFileSizeKB`.
    */
+  /** Contexto del archivo entero para plegado y selección, o undefined si no se le dan rangos. */
+  private async estructuraContext(rawUri: string): Promise<CursorContext | undefined> {
+    const uri = normalizeUri(rawUri);
+    const text = await this.getText(uri);
+    if (text === undefined || this.sinModeloCompleto(uri, text)) return undefined;
+    return this.cursorContext(rawUri, { line: 0, character: 0 });
+  }
+
   private sinModeloCompleto(uri: string, text: string): boolean {
     if (!uri.startsWith('file:')) return false;
     const filePath = uriToPath(uri);

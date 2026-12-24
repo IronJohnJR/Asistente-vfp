@@ -35,6 +35,7 @@ import { inlayHints } from './features/inlayHints';
 import { codeLenses, SHOW_LOCATIONS_COMMAND } from './features/codeLens';
 import { nativeSignature } from './data/nativeFunctions';
 import { completion, resolveCompletionItem } from './features/completion';
+import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from './features/noteDiagnostics';
 import { removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
 import { argumentTypeDiagnostics } from './features/argumentTypes';
 import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
@@ -62,8 +63,8 @@ export interface CoreSettings {
   inlayHintParameterNames: boolean;
   /** CodeLens de subclases y overrides. */
   codeLens: boolean;
-  /** Categorías que ofrece la plantilla `funcnote`. Vacío: el autor escribe la que quiera. */
-  noteCategories: string[];
+  /** Reglas de la convención `NOTE` (N0–N6) y categorías de la plantilla `funcnote`. */
+  note: NoteSettings;
   /** Traza de tiempos en el canal de log del servidor. */
   trace: TraceMode;
 }
@@ -131,7 +132,12 @@ function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSetting
     inlayHintTypes: get('inlayHints.types', true),
     inlayHintParameterNames: get('inlayHints.parameterNames', false),
     codeLens: get('codeLens.enabled', true),
-    noteCategories: get('note.categories', [] as string[]),
+    note: {
+      categories: get('note.categories', [] as string[]),
+      requireCategory: get('note.requireCategory', false),
+      checkAscii: get('note.checkAscii', true),
+      requireOnPublicMethods: get('note.requireOnPublicMethods', false),
+    },
     trace: readTraceMode(get('trace', 'off')),
   };
 }
@@ -391,7 +397,7 @@ export class LspHost {
     c.onCompletion(
       t('completion', async (p) => {
         const ctx = await this.cursorContext(p.textDocument.uri, p.position);
-        return ctx ? completion(ctx, { noteCategories: this.settings.noteCategories }, this.api) : { isIncomplete: false, items: [] };
+        return ctx ? completion(ctx, { noteCategories: this.settings.note.categories }, this.api) : { isIncomplete: false, items: [] };
       }),
     );
     // La doc (NOTE) se arma recién para el ítem que el usuario mira: la lista puede traer cientos.
@@ -458,6 +464,10 @@ export class LspHost {
         for (const d of p.context.diagnostics) {
           const fix = removeSemicolonFix(p.textDocument.uri, d, lines[d.range.start.line] ?? '');
           if (fix) actions.push(fix);
+        }
+        if (text !== undefined) {
+          const ctx = await this.cursorContext(uri, p.range.start);
+          actions.push(...noteCodeActions(p.textDocument.uri, p.context.diagnostics, p.range, text, ctx, this.settings.note));
         }
         for (const pl of this.plugins) {
           if (pl.codeActions) actions.push(...(await pl.codeActions(p.textDocument.uri, p.context.diagnostics, p.range, this.api)));
@@ -804,12 +814,18 @@ export class LspHost {
     };
     lap('parse');
     const entry: FileEntry = { uri, parsed, layer: this.layerFor(uriToPath(uri)) };
-    let base = parsed.diagnostics;
+    let base = reclassifyNoteDiagnostics(parsed.diagnostics, parsed);
     for (const pl of this.plugins) if (pl.transformDiagnostics) base = pl.transformDiagnostics(base, entry, this.api);
     const diagnostics: Diagnostic[] = base.map((d) => toLspDiagnostic(d, this.source));
     lap('core');
     const text = doc.getText();
     const lines = splitLines(text);
+    try {
+      for (const d of noteDiagnostics(entry, lines, this.settings.note, this.index)) diagnostics.push(toLspDiagnostic(d, this.source));
+    } catch (e) {
+      this.connection.console.error(`NOTE: ${(e as Error).message}`);
+    }
+    lap('note');
     if (this.settings.argumentTypes) {
       try {
         for (const d of argumentTypeDiagnostics(uri, text, parsed, this.index, this.resolver, entry.layer)) diagnostics.push(toLspDiagnostic(d, this.source));

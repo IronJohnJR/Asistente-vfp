@@ -19,6 +19,8 @@ import { contextAt, escapeRe } from './context';
 export interface ReferenceResult {
   exact: Location[];
   heuristic: Location[];
+  /** Literales de texto cuyo contenido es exactamente el nombre. Solo con `stringHits`. */
+  strings: Location[];
 }
 
 export interface ReferenceOptions {
@@ -26,6 +28,12 @@ export interface ReferenceOptions {
   onlyUri?: string;
   /** Incluir las referencias de receptor desconocido, al final. */
   includeHeuristic?: boolean;
+  /**
+   * Devolver aparte los literales de texto cuyo contenido es exactamente el nombre
+   * (`pemstatus(loX, "Arrancar", 5)`). Sin esto se descartan, que es lo que necesitan Find
+   * References y Document Highlight: un texto que se escribe igual no es un uso.
+   */
+  stringHits?: boolean;
 }
 
 /**
@@ -41,7 +49,7 @@ export async function findReferences(
   includeDeclaration: boolean,
   opts: ReferenceOptions = {},
 ): Promise<ReferenceResult> {
-  const result: ReferenceResult = { exact: [], heuristic: [] };
+  const result: ReferenceResult = { exact: [], heuristic: [], strings: [] };
   const index = api.index;
   let name: string;
   let classTarget: ClassEntry | undefined;
@@ -127,7 +135,10 @@ export async function findReferences(
         }
 
         // Método / procedimiento
-        if (inString) continue;
+        if (inString) {
+          if (opts.stringHits && inString.value.toLowerCase() === needle) result.strings.push(loc);
+          continue;
+        }
         if (memberTarget && f.uri === memberTarget.decl.uri && range.start.line === memberTarget.decl.nameRange.start.line) continue;
         const dot = /\.\s*$/.test(before);
         if (!dot) {

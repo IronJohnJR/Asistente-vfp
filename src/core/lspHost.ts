@@ -34,7 +34,7 @@ import { incomingCalls, outgoingCalls, prepareCallHierarchy } from './features/c
 import { inlayHints } from './features/inlayHints';
 import { codeLenses, SHOW_LOCATIONS_COMMAND } from './features/codeLens';
 import { foldingRanges } from './features/folding';
-import { prepareRename, renameEdits, RenameError } from './features/rename';
+import { prepareRename, renameEdits, renameWarning, RenameError } from './features/rename';
 import { selectionRanges } from './features/selectionRange';
 import { nativeSignature } from './data/nativeFunctions';
 import { completion, resolveCompletionItem } from './features/completion';
@@ -434,8 +434,9 @@ export class LspHost {
         return selectionRanges(ctx, p.positions, foldingRanges(ctx));
       }),
     );
-    // Rename nivel 1 (P1.7): locales y parámetros dentro de su método. Lo que no se puede cambiar
-    // completo se rechaza con un mensaje, que es lo que el cliente muestra.
+    // Rename: locales y parámetros dentro de su método (P1.7), métodos y propiedades en toda la
+    // familia (P1.8). Lo que no se puede cambiar completo se rechaza con un mensaje, que es lo que
+    // el cliente muestra.
     c.onPrepareRename(
       t('prepareRename', async (p) => {
         const ctx = await this.cursorContext(p.textDocument.uri, p.position);
@@ -452,7 +453,12 @@ export class LspHost {
         const ctx = await this.cursorContext(p.textDocument.uri, p.position);
         if (!ctx) return null;
         try {
-          return renameEdits(ctx, p.newName, this.api, { annotations: this.changeAnnotations });
+          const r = await renameEdits(ctx, p.newName, this.api, { annotations: this.changeAnnotations });
+          // El protocolo no tiene dónde poner avisos en la respuesta, así que van aparte: lo que el
+          // rename encontró y no tocó (generados, stubs, VCX) y los repos consumidores sin abrir.
+          const aviso = renameWarning(r, this.settings.downstreamRoots.length === 0);
+          if (aviso) c.window.showWarningMessage(aviso);
+          return r.edit;
         } catch (e) {
           if (e instanceof RenameError) return new ResponseError(ErrorCodes.InvalidRequest, e.message);
           throw e;

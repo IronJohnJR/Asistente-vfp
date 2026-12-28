@@ -368,6 +368,17 @@ export const CORE_RULES: RuleDef[] = [
     aliases: ['argTypeMismatch'],
   },
   {
+    code: 'T2',
+    title: 'Tipo asignado distinto del AS de la variable',
+    defaultSeverity: 'information',
+    category: 'tipos',
+    type: 'bug',
+    impacts: confiabilidad('medium'),
+    remediation: 10,
+    docAnchor: 't2',
+    tags: ['tipos'],
+  },
+  {
     code: 'A1',
     title: 'Más argumentos que parámetros en dodefault()',
     defaultSeverity: 'warning',

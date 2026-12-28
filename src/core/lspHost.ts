@@ -1057,8 +1057,12 @@ export class LspHost {
       this.connection.console.error(`NOTE: ${(e as Error).message}`);
     }
     lap('note');
-    const argChecks = { types: !this.rules.isOff('T1'), dodefaultArguments: !this.rules.isOff('A1') };
-    if (argChecks.types || argChecks.dodefaultArguments) {
+    const argChecks = {
+      types: !this.rules.isOff('T1'),
+      dodefaultArguments: !this.rules.isOff('A1'),
+      assignments: !this.rules.isOff('T2'),
+    };
+    if (argChecks.types || argChecks.dodefaultArguments || argChecks.assignments) {
       try {
         for (const d of argumentDiagnostics(uri, text, parsed, this.index, this.resolver, entry.layer, argChecks)) push(d);
       } catch (e) {

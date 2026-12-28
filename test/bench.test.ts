@@ -9,7 +9,8 @@ import { deprecatedUseDiagnostics } from '../src/core/features/deprecatedUses';
 import { unusedLocalDiagnostics } from '../src/core/features/unusedLocals';
 import { foldingRanges } from '../src/core/features/folding';
 import { completion, templateCompletion } from '../src/core/features/completion';
-import { argumentDiagnostics, DODEFAULT_ARITY } from '../src/core/features/argumentTypes';
+import { argumentDiagnostics, ASSIGN_TYPE_MISMATCH, DODEFAULT_ARITY } from '../src/core/features/argumentTypes';
+import { readOnlyReason } from '../src/core/features/rename';
 import { undeclaredVariableDiagnostics } from '../src/core/features/undeclaredVariables';
 import { parsePrg } from '../src/core/parser/prgParser';
 import { readPrgSync } from '../src/core/text/encoding';
@@ -260,15 +261,41 @@ describe.skipIf(!root)('bench', () => {
       const text = readPrgSync(f.path);
       const parsed = parsePrg(text, f.uri);
       const t0 = Date.now();
-      const d = argumentDiagnostics(f.uri, text, parsed, index, resolver, LAYER, { types: true, dodefaultArguments: true });
+      const d = argumentDiagnostics(f.uri, text, parsed, index, resolver, LAYER, { types: true, dodefaultArguments: true, assignments: true });
       const ms = Date.now() - t0;
       peor = Math.max(peor, ms);
       const a1 = d.filter((x) => x.code === DODEFAULT_ARITY).length;
-      console.log(`${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  argumentos ${ms} ms  (${d.length} avisos, ${a1} de A1)`);
+      const t2 = d.filter((x) => x.code === ASSIGN_TYPE_MISMATCH).length;
+      console.log(`${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  argumentos ${ms} ms  (${d.length} avisos, ${a1} de A1, ${t2} de T2)`);
     }
     console.log(`peor caso: ${peor} ms (presupuesto de diagnósticos al editar: 300 ms)`);
     expect(peor).toBeLessThanOrEqual(300);
     expect(archivos.length).toBeGreaterThan(0);
+
+    const api = { plugins: () => [], index } as unknown as HostApi;
+    // P3.6: cuántos avisos de cada regla salen en todo el repo, que es lo que dice si se puede dejar
+    // encendida por defecto. Se mide sobre los mismos archivos que ve el análisis del workspace.
+    const todos = [...index.allFiles()]
+      .map((e) => ({ uri: e.uri, path: decodeURIComponent(e.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' ')) }))
+      .filter((e) => !readOnlyReason(e.uri, api));
+    const cuenta = new Map<string, number>();
+    const conAviso = new Map<string, number>();
+    const t0 = Date.now();
+    for (const e of todos) {
+      let d;
+      try {
+        const text = readPrgSync(e.path);
+        d = argumentDiagnostics(e.uri, text, parsePrg(text, e.uri), index, resolver, LAYER, { types: true, dodefaultArguments: true, assignments: true });
+      } catch {
+        continue;
+      }
+      for (const code of new Set(d.map((x) => x.code))) conAviso.set(code, (conAviso.get(code) ?? 0) + 1);
+      for (const x of d) cuenta.set(x.code, (cuenta.get(x.code) ?? 0) + 1);
+    }
+    for (const [code, n] of [...cuenta].sort()) {
+      console.log(`${code} en todo el repo: ${n} avisos en ${conAviso.get(code)} de ${todos.length} archivos`);
+    }
+    console.log(`recorrido completo: ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   }, 600_000);
 
   /**

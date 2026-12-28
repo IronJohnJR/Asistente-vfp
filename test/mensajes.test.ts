@@ -75,7 +75,7 @@ function diagnosticosDe(c: Caso): ParseDiagnostic[] {
   return [
     ...reclassifyNoteDiagnostics(parsed.diagnostics, parsed),
     ...noteDiagnostics({ uri: c.uri, parsed, layer: WS }, lines, NOTE, index),
-    ...argumentDiagnostics(c.uri, c.text, parsed, index, resolver, WS, { types: true, dodefaultArguments: true }),
+    ...argumentDiagnostics(c.uri, c.text, parsed, index, resolver, WS, { types: true, dodefaultArguments: true, assignments: true }),
     ...undeclaredVariableDiagnostics(c.uri, c.text, parsed, api),
     ...unusedLocalDiagnostics(c.uri, c.text, parsed, api),
     ...deprecatedUseDiagnostics(buildCursorContext(c.uri, c.text, parsed, { line: 0, character: 0 }, index, WS), resolver),
@@ -112,7 +112,7 @@ describe('P2.5: formato de los mensajes de diagnóstico', () => {
   });
 
   it('el corpus cubre todas las reglas del núcleo', () => {
-    expect(codigosEmitidos()).toEqual(['A1', 'D1', 'D2', 'L1', 'L2', 'N0', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'N7', 'S1', 'T1']);
+    expect(codigosEmitidos()).toEqual(['A1', 'D1', 'D2', 'L1', 'L2', 'N0', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'N7', 'S1', 'T1', 'T2']);
   });
 });
 

@@ -5,6 +5,8 @@ import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
 import { scanRoots } from '../src/core/index/workspaceScanner';
 import { buildCursorContext, Resolver } from '../src/core/features/resolve';
 import { semanticTokens } from '../src/core/features/semanticTokens';
+import { deprecatedUseDiagnostics } from '../src/core/features/deprecatedUses';
+import { unusedLocalDiagnostics } from '../src/core/features/unusedLocals';
 import { foldingRanges } from '../src/core/features/folding';
 import { completion, templateCompletion } from '../src/core/features/completion';
 import { argumentDiagnostics, DODEFAULT_ARITY } from '../src/core/features/argumentTypes';
@@ -319,6 +321,57 @@ describe.skipIf(!root)('bench', () => {
       if (d.length) conAviso++;
     }
     console.log(`L1 en todo el repo: ${avisos} avisos en ${conAviso} de ${archivos.length} archivos`);
+    expect(archivos.length).toBeGreaterThan(0);
+  }, 600_000);
+
+  /**
+   * P3.4: las dos reglas nuevas corren en cada recálculo de diagnósticos, así que entran en el
+   * presupuesto de «al editar» (300 ms). N7 resuelve identificadores, que es lo caro: el filtro del
+   * índice (`maybeDeprecated`) tiene que dejar afuera casi todos antes de pagar la resolución.
+   */
+  it('usos obsoletos (N7) y locales sin usar (L2) en los archivos más grandes', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+    const resolver = new Resolver(index, () => [], () => ({}) as HostApi);
+    const api = { plugins: () => [], index } as unknown as HostApi;
+
+    const archivos = [...index.allFiles()]
+      .map((f) => {
+        const p = decodeURIComponent(f.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' '));
+        let size = 0;
+        try {
+          size = fs.statSync(p).size;
+        } catch {
+          /* fuera del disco: se saltea */
+        }
+        return { uri: f.uri, path: p, size };
+      })
+      .filter((f) => f.size > 0 && f.size <= SCAN.maxFileSizeKB * 1024)
+      .sort((a, b) => b.size - a.size);
+
+    let peorN7 = 0;
+    let peorL2 = 0;
+    for (const f of archivos.slice(0, 5)) {
+      const text = readPrgSync(f.path);
+      const parsed = parsePrg(text, f.uri);
+
+      const t0 = Date.now();
+      const l2 = unusedLocalDiagnostics(f.uri, text, parsed, api);
+      const msL2 = Date.now() - t0;
+
+      const t1 = Date.now();
+      const ctx = buildCursorContext(f.uri, text, parsed, { line: 0, character: 0 }, index, LAYER);
+      const n7 = deprecatedUseDiagnostics(ctx, resolver);
+      const msN7 = Date.now() - t1;
+
+      peorL2 = Math.max(peorL2, msL2);
+      peorN7 = Math.max(peorN7, msN7);
+      console.log(
+        `${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  L2 ${msL2} ms (${l2.length})  N7 ${msN7} ms (${n7.length})`,
+      );
+    }
+    console.log(`peor caso: L2 ${peorL2} ms, N7 ${peorN7} ms (presupuesto al editar: 300 ms)`);
+    expect(peorL2 + peorN7).toBeLessThanOrEqual(300);
     expect(archivos.length).toBeGreaterThan(0);
   }, 600_000);
 });

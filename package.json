@@ -415,6 +415,38 @@
                 }
               ]
             },
+            "N7": {
+              "markdownDescription": "**Uso de algo marcado [Obsoleto]** — convención NOTE. Por defecto: `hint`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
             "T1": {
               "markdownDescription": "**Tipo de argumento distinto del AS del parámetro** — tipos. Por defecto: `information`.",
               "anyOf": [
@@ -514,6 +546,38 @@
             },
             "L1": {
               "markdownDescription": "**Variable no declarada** — variables. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "L2": {
+              "markdownDescription": "**Variable local sin usar** — variables. Por defecto: `hint`.",
               "anyOf": [
                 {
                   "type": "string",

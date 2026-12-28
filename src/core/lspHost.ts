@@ -42,6 +42,8 @@ import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteS
 import { addLocalFix, removeSemicolonFix, toLspDiagnostic, type RuleContext } from './features/diagnostics';
 import { CORE_RULES, RuleRegistry, settingAt } from './features/rules';
 import { DEFAULT_SUPPRESS_PREFIX, suppressFix, suppressionsOf } from './features/suppressions';
+import { deprecatedUseDiagnostics } from './features/deprecatedUses';
+import { removeLocalFix, unusedLocalDiagnostics } from './features/unusedLocals';
 import { argumentDiagnostics } from './features/argumentTypes';
 import { undeclaredVariableDiagnostics } from './features/undeclaredVariables';
 import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
@@ -534,6 +536,8 @@ export class LspHost {
           if (local) actions.push(local);
           const callar = suppressFix(p.textDocument.uri, d, lines, this.suppressPrefixes[0], text?.includes('\r\n') ? '\r\n' : '\n');
           if (callar) actions.push(callar);
+          const quitar = removeLocalFix(p.textDocument.uri, d, lines);
+          if (quitar) actions.push(quitar);
         }
         if (text !== undefined) {
           const ctx = await this.cursorContext(uri, p.range.start);
@@ -939,6 +943,23 @@ export class LspHost {
         this.connection.console.error(`Argumentos: ${(e as Error).message}`);
       }
       lap('argumentos');
+    }
+    if (!this.rules.isOff('L2')) {
+      try {
+        for (const d of unusedLocalDiagnostics(uri, text, parsed, this.api)) push(d);
+      } catch (e) {
+        this.connection.console.error(`Locales sin usar: ${(e as Error).message}`);
+      }
+      lap('locales');
+    }
+    if (!this.rules.isOff('N7')) {
+      try {
+        const ctx = buildCursorContext(uri, text, parsed, { line: 0, character: 0 }, this.index, entry.layer);
+        for (const d of deprecatedUseDiagnostics(ctx, this.resolver)) push(d);
+      } catch (e) {
+        this.connection.console.error(`Obsoletos: ${(e as Error).message}`);
+      }
+      lap('obsoletos');
     }
     if (!this.rules.isOff('L1')) {
       try {

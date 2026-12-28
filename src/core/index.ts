@@ -32,6 +32,8 @@ export * from './features/navigation';
 export * from './features/documentLinks';
 export * from './features/rules';
 export * from './features/suppressions';
+export * from './features/deprecatedUses';
+export * from './features/unusedLocals';
 export * from './features/diagnostics';
 export * from './features/noteDiagnostics';
 export * from './features/noteEditor';

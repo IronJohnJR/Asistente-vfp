@@ -53,6 +53,52 @@ export interface RuleDef {
   tags?: string[];
   /** Códigos viejos que siguen valiendo en la configuración y en las supresiones. */
   aliases?: string[];
+  /**
+   * P3.2: el booleano que encendía y apagaba la regla antes de `diagnostics.rules`. `key` es relativo a
+   * la sección de configuración (`diagnostics.argumentTypes`) y `default` es el valor que vale cuando
+   * la clave no llega, que es también el que decide si la regla está encendida de fábrica: `N1` tiene
+   * severidad `warning`, pero no avisa hasta que alguien pone `note.requireCategory` en `true`.
+   *
+   * Una distribución puede traer otro default en su `package.json`; el de acá solo se usa cuando el
+   * cliente no manda la clave. `diagnostics.rules` le gana al booleano en los dos sentidos.
+   */
+  legacySetting?: { key: string; default: boolean };
+}
+
+/**
+ * Lo que se configura de una regla (P3.2): una severidad suelta, o un objeto con la severidad y las
+ * opciones de la regla. Las dos formas valen desde el principio para que una regla con parámetros
+ * —el umbral de un método demasiado largo, por ejemplo— no obligue después a reescribir la
+ * configuración de quien ya la tenía escrita.
+ *
+ * ```jsonc
+ * { "T1": "warning", "N5": "off", "S138": { "severity": "warning", "max": 100 } }
+ * ```
+ */
+export type RuleSetting = RuleSeverity | ({ severity?: RuleSeverity } & Record<string, unknown>);
+
+export type RulesConfig = Record<string, RuleSetting>;
+
+/** Lo que vale en `diagnostics.rules`. */
+export const RULE_SEVERITIES: readonly RuleSeverity[] = ['off', 'hint', 'information', 'warning', 'error'];
+
+function esSeveridad(v: unknown): v is RuleSeverity {
+  return typeof v === 'string' && (RULE_SEVERITIES as readonly string[]).includes(v);
+}
+
+/**
+ * Un valor de la sección de configuración, aceptando tanto la clave plana (`"index.headersOnly"`) como
+ * la anidada. Es la forma en que VS Code entrega las secciones y en la que están escritos los tests.
+ */
+export function settingAt<T>(raw: Record<string, unknown> | undefined, key: string, def: T): T {
+  if (!raw) return def;
+  if (key in raw) return raw[key] as T;
+  let cur: unknown = raw;
+  for (const p of key.split('.')) {
+    if (cur && typeof cur === 'object' && p in (cur as Record<string, unknown>)) cur = (cur as Record<string, unknown>)[p];
+    else return def;
+  }
+  return cur as T;
 }
 
 /**
@@ -61,6 +107,12 @@ export interface RuleDef {
  */
 export class RuleRegistry {
   private readonly byCode = new Map<string, RuleDef>();
+  /** Severidad configurada, por código canónico. Lo que no está acá usa `defaultSeverity`. */
+  private readonly severities = new Map<string, RuleSeverity>();
+  /** Opciones configuradas, por código canónico. */
+  private readonly options = new Map<string, Record<string, unknown>>();
+  /** Default del booleano viejo que puso esta distribución, por código canónico. */
+  private readonly legacyDefaults = new Map<string, boolean>();
 
   constructor(defs: readonly RuleDef[] = []) {
     this.register(...defs);
@@ -83,6 +135,20 @@ export class RuleRegistry {
     for (const [clave, def] of nuevas) this.byCode.set(clave, def);
   }
 
+  /**
+   * Cambia el valor por defecto del booleano viejo de una regla: lo usa, en `register`, una distribución
+   * que viene más exigente que el núcleo. App exige la categoría del `NOTE` y el núcleo no, así que
+   * `N1` tiene que estar encendida de fábrica en App y apagada en el núcleo. Es la contracara en código
+   * del default que esa distribución declara en su `package.json`, para que el servidor se comporte
+   * igual cuando el cliente no manda la clave (MCP, tests).
+   */
+  setLegacyDefault(code: string, value: boolean): void {
+    const def = this.get(code);
+    if (!def?.legacySetting) throw new Error(`No hay booleano viejo para la regla "${code}".`);
+    // En el registro y no en el `RuleDef`: las definiciones son módulos compartidos entre hosts.
+    this.legacyDefaults.set(def.code, value);
+  }
+
   /** La regla de un código, o de uno de sus alias. */
   get(code: string): RuleDef | undefined {
     return this.byCode.get(code.toLowerCase());
@@ -92,9 +158,75 @@ export class RuleRegistry {
     return this.byCode.has(code.toLowerCase());
   }
 
-  /** Severidad con la que se publica, o undefined si el código no está registrado. */
+  /** Severidad con la que se publica, ya configurada, o undefined si el código no está registrado. */
   severityOf(code: string): RuleSeverity | undefined {
+    const def = this.get(code);
+    if (!def) return undefined;
+    return this.severities.get(def.code) ?? def.defaultSeverity;
+  }
+
+  /** La severidad que trae la regla, sin la configuración encima. */
+  defaultSeverityOf(code: string): RuleSeverity | undefined {
     return this.get(code)?.defaultSeverity;
+  }
+
+  /**
+   * Si la regla está apagada. Lo consultan las reglas caras antes de trabajar: `toLspDiagnostic`
+   * descarta igual lo que vuelve de una regla en `off`, pero calcularlo para tirarlo es tiempo perdido.
+   * Un código que no está registrado no está apagado: que no se pueda configurar no lo silencia.
+   */
+  isOff(code: string): boolean {
+    return this.severityOf(code) === 'off';
+  }
+
+  /** Las opciones configuradas de la regla, sin la severidad. Vacío si no se configuró ninguna. */
+  optionsOf(code: string): Record<string, unknown> {
+    const def = this.get(code);
+    return (def && this.options.get(def.code)) ?? {};
+  }
+
+  /**
+   * Aplica la configuración de la sección del host (P3.2). Resuelve, por cada regla y en este orden:
+   * lo que diga `diagnostics.rules`, el booleano viejo de `legacySetting` en `false`, y si no, la
+   * severidad por defecto. Un código desconocido o una severidad inválida se ignoran y se avisan por
+   * `log`: una configuración mal escrita no puede dejar al servidor sin diagnósticos.
+   */
+  configure(raw: Record<string, unknown> | undefined, log?: (mensaje: string) => void): void {
+    this.severities.clear();
+    this.options.clear();
+    const config = settingAt<RulesConfig>(raw, 'diagnostics.rules', {});
+    const configuradas = new Set<string>();
+    for (const [code, valor] of Object.entries(config ?? {})) {
+      const def = this.get(code);
+      if (!def) {
+        log?.(`diagnostics.rules: "${code}" no es una regla conocida; se ignora.`);
+        continue;
+      }
+      configuradas.add(def.code);
+      if (esSeveridad(valor)) {
+        this.severities.set(def.code, valor);
+        continue;
+      }
+      if (!valor || typeof valor !== 'object' || Array.isArray(valor)) {
+        log?.(`diagnostics.rules: el valor de "${code}" tiene que ser una severidad o un objeto; se ignora.`);
+        configuradas.delete(def.code);
+        continue;
+      }
+      const { severity, ...opciones } = valor as { severity?: unknown } & Record<string, unknown>;
+      if (severity !== undefined) {
+        if (esSeveridad(severity)) this.severities.set(def.code, severity);
+        else log?.(`diagnostics.rules: "${code}" tiene una severidad desconocida ("${String(severity)}"); se usa la de la regla.`);
+      }
+      if (Object.keys(opciones).length > 0) this.options.set(def.code, opciones);
+    }
+    // Los booleanos viejos, solo donde `rules` no dijo nada. Apagan y encienden: encender es volver a
+    // la severidad de la regla, que es lo que ya hacían.
+    for (const def of this.all()) {
+      const legacy = def.legacySetting;
+      if (!legacy || configuradas.has(def.code)) continue;
+      const porDefecto = this.legacyDefaults.get(def.code) ?? legacy.default;
+      if (settingAt(raw, legacy.key, porDefecto) === false) this.severities.set(def.code, 'off');
+    }
   }
 
   /** Todas las reglas, una sola vez cada una, en el orden en que se registraron. */
@@ -151,6 +283,7 @@ export const CORE_RULES: RuleDef[] = [
     impacts: mantenibilidad('low'),
     remediation: 5,
     docAnchor: 'n1',
+    legacySetting: { key: 'note.requireCategory', default: false },
     tags: ['convencion'],
   },
   {
@@ -195,6 +328,7 @@ export const CORE_RULES: RuleDef[] = [
     impacts: mantenibilidad('info'),
     remediation: 5,
     docAnchor: 'n5',
+    legacySetting: { key: 'note.checkAscii', default: true },
     tags: ['convencion'],
   },
   {
@@ -206,6 +340,7 @@ export const CORE_RULES: RuleDef[] = [
     impacts: mantenibilidad('low'),
     remediation: 20,
     docAnchor: 'n6',
+    legacySetting: { key: 'note.requireOnPublicMethods', default: false },
     tags: ['documentacion'],
   },
   {
@@ -217,6 +352,7 @@ export const CORE_RULES: RuleDef[] = [
     impacts: confiabilidad('medium'),
     remediation: 10,
     docAnchor: 't1',
+    legacySetting: { key: 'diagnostics.argumentTypes', default: true },
     tags: ['tipos'],
     aliases: ['argTypeMismatch'],
   },
@@ -229,6 +365,7 @@ export const CORE_RULES: RuleDef[] = [
     impacts: confiabilidad('high'),
     remediation: 10,
     docAnchor: 'a1',
+    legacySetting: { key: 'diagnostics.dodefaultArguments', default: true },
     tags: ['herencia'],
   },
   {
@@ -240,6 +377,7 @@ export const CORE_RULES: RuleDef[] = [
     impacts: mantenibilidad('medium'),
     remediation: 5,
     docAnchor: 'l1',
+    legacySetting: { key: 'diagnostics.undeclaredVariables', default: true },
     tags: ['alcance'],
   },
 ];

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CORE_RULES, RuleRegistry, type RuleDef } from '../src/core/features/rules';
+import { toLspDiagnostic } from '../src/core/features/diagnostics';
+import type { ParseDiagnostic } from '../src/core/model';
 
 const regla = (code: string, extra: Partial<RuleDef> = {}): RuleDef => ({
   code,
@@ -56,5 +58,119 @@ describe('P3.1: registro de reglas', () => {
     }
     // `argTypeMismatch` sigue valiendo: era el código de T1 hasta la 0.4.1.
     expect(new RuleRegistry(CORE_RULES).get('argTypeMismatch')!.code).toBe('T1');
+  });
+});
+
+describe('P3.2: severidad por regla', () => {
+  const nuevo = (): RuleRegistry => new RuleRegistry(CORE_RULES);
+
+  it('`rules` cambia la severidad, y `off` la apaga', () => {
+    const r = nuevo();
+    expect(r.severityOf('T1')).toBe('information');
+    r.configure({ diagnostics: { rules: { T1: 'error', L1: 'off' } } });
+    expect(r.severityOf('T1')).toBe('error');
+    expect(r.isOff('L1')).toBe(true);
+    // Lo que no se nombra queda como estaba.
+    expect(r.severityOf('A1')).toBe('warning');
+    expect(r.defaultSeverityOf('T1')).toBe('information');
+  });
+
+  it('la clave puede venir plana o anidada, y el código por su alias', () => {
+    const plana = nuevo();
+    plana.configure({ 'diagnostics.rules': { argTypeMismatch: 'error' } });
+    expect(plana.severityOf('T1')).toBe('error');
+    const anidada = nuevo();
+    anidada.configure({ diagnostics: { rules: { t1: 'hint' } } });
+    expect(anidada.severityOf('T1')).toBe('hint');
+  });
+
+  it('el valor puede ser un objeto con la severidad y las opciones de la regla', () => {
+    const r = nuevo();
+    r.configure({ diagnostics: { rules: { L1: { severity: 'warning', max: 100 } } } });
+    expect(r.severityOf('L1')).toBe('warning');
+    expect(r.optionsOf('L1')).toEqual({ max: 100 });
+    // Un objeto sin severidad configura opciones y deja la severidad de la regla.
+    const soloOpciones = nuevo();
+    soloOpciones.configure({ diagnostics: { rules: { L1: { max: 50 } } } });
+    expect(soloOpciones.severityOf('L1')).toBe('information');
+    expect(soloOpciones.optionsOf('L1')).toEqual({ max: 50 });
+    expect(soloOpciones.optionsOf('T1')).toEqual({});
+  });
+
+  it('un booleano viejo en `false` apaga la regla, y en `true` la enciende', () => {
+    const apagada = nuevo();
+    apagada.configure({ diagnostics: { undeclaredVariables: false } });
+    expect(apagada.isOff('L1')).toBe(true);
+    // N1 viene apagada en el núcleo: su booleano es el que la enciende.
+    const sinCategoria = nuevo();
+    sinCategoria.configure({});
+    expect(sinCategoria.isOff('N1')).toBe(true);
+    const conCategoria = nuevo();
+    conCategoria.configure({ note: { requireCategory: true } });
+    expect(conCategoria.severityOf('N1')).toBe('warning');
+  });
+
+  it('`rules` le gana al booleano viejo, en los dos sentidos', () => {
+    const enciende = nuevo();
+    enciende.configure({ diagnostics: { undeclaredVariables: false, rules: { L1: 'warning' } } });
+    expect(enciende.severityOf('L1')).toBe('warning');
+    const apaga = nuevo();
+    apaga.configure({ note: { requireCategory: true }, diagnostics: { rules: { N1: 'off' } } });
+    expect(apaga.isOff('N1')).toBe(true);
+    // También cuando `rules` solo trae opciones: lo nombrado en `rules` deja de mirar el booleano.
+    const soloOpciones = nuevo();
+    soloOpciones.configure({ diagnostics: { undeclaredVariables: false, rules: { L1: { max: 1 } } } });
+    expect(soloOpciones.severityOf('L1')).toBe('information');
+  });
+
+  it('una distribución puede venir más exigente que el núcleo', () => {
+    const r = nuevo();
+    r.setLegacyDefault('N1', true);
+    r.configure({});
+    expect(r.severityOf('N1')).toBe('warning');
+    // Y el usuario sigue pudiendo apagarla con cualquiera de las dos formas.
+    r.configure({ note: { requireCategory: false } });
+    expect(r.isOff('N1')).toBe(true);
+    expect(() => r.setLegacyDefault('D1', true)).toThrow(/D1/);
+  });
+
+  it('una configuración mal escrita se ignora y se avisa, sin dejar al host sin diagnósticos', () => {
+    const r = nuevo();
+    const avisos: string[] = [];
+    r.configure({ diagnostics: { rules: { Z9: 'error', T1: 'gritando', A1: ['no'], L1: 'off' } } }, (m) => avisos.push(m));
+    expect(avisos.some((m) => m.includes('Z9'))).toBe(true);
+    expect(avisos.some((m) => m.includes('T1'))).toBe(true);
+    expect(avisos.some((m) => m.includes('A1'))).toBe(true);
+    expect(r.severityOf('T1')).toBe('information');
+    expect(r.severityOf('A1')).toBe('warning');
+    // Lo que sí estaba bien escrito se aplicó igual.
+    expect(r.isOff('L1')).toBe(true);
+  });
+
+  it('configurar de nuevo reemplaza lo anterior, no lo acumula', () => {
+    const r = nuevo();
+    r.configure({ diagnostics: { rules: { T1: 'error', L1: { max: 9 } } } });
+    r.configure({ diagnostics: { rules: { A1: 'off' } } });
+    expect(r.severityOf('T1')).toBe('information');
+    expect(r.optionsOf('L1')).toEqual({});
+    expect(r.isOff('A1')).toBe(true);
+  });
+
+  it('un código que no está registrado no está apagado', () => {
+    expect(nuevo().isOff('inventado')).toBe(false);
+  });
+
+  it('una regla en `off` no se publica, y la configurada sale con su severidad nueva', () => {
+    const rules = nuevo();
+    rules.configure({ diagnostics: { rules: { L1: 'off', T1: 'error' } } });
+    const d = (code: string): ParseDiagnostic => ({
+      code,
+      message: 'Lo que sea: un detalle.',
+      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+    });
+    expect(toLspDiagnostic(d('L1'), 'vfp', { rules })).toBeUndefined();
+    expect(toLspDiagnostic(d('T1'), 'vfp', { rules })!.severity).toBe(1);
+    // Y la severidad escrita en el diagnóstico sigue ganando: es para graduar un caso puntual.
+    expect(toLspDiagnostic({ ...d('L1'), severity: 'warning' }, 'vfp', { rules })!.severity).toBe(2);
   });
 });

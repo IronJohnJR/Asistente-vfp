@@ -112,16 +112,48 @@ El detalle de cada una —qué mira, qué no mira y por qué— está en [Funcio
 | `vfp.inlayHints.types` | `true` | Tipo deducido al final del lado izquierdo de una asignación. |
 | `vfp.inlayHints.parameterNames` | `false` | Nombre del parámetro antes de cada argumento. |
 | `vfp.codeLens.enabled` | `true` | Subclases y overrides sobre la declaración. |
-| `vfp.diagnostics.argumentTypes` | `true` | Avisar cuando un argumento no coincide con el `AS` del parámetro (`argTypeMismatch`). |
-| `vfp.diagnostics.dodefaultArguments` | `true` | Advertir cuando un `dodefault()` pasa más argumentos que los que recibe el padre (`A1`). |
-| `vfp.diagnostics.undeclaredVariables` | `true` | Avisar cuando un método asigna a una variable que no declaró (`L1`). |
+| `vfp.diagnostics.rules` | `{}` | **Severidad de cada regla, por código.** Ver [Severidad por regla](#severidad-por-regla). |
+| `vfp.diagnostics.argumentTypes` | `true` | *Obsoleta:* `{ "T1": "off" }`. |
+| `vfp.diagnostics.dodefaultArguments` | `true` | *Obsoleta:* `{ "A1": "off" }`. |
+| `vfp.diagnostics.undeclaredVariables` | `true` | *Obsoleta:* `{ "L1": "off" }`. |
 | `vfp.note.categories` | `[]` | Categorías válidas del `NOTE`. También son las que ofrece la plantilla `funcnote`. |
-| `vfp.note.requireCategory` | `false` | Exigir categoría (N1). |
-| `vfp.note.checkAscii` | `true` | Avisar si el `NOTE` tiene caracteres fuera de ASCII (N5). |
-| `vfp.note.requireOnPublicMethods` | `false` | Pedir `NOTE` en los métodos públicos de una clase base (N6). |
+| `vfp.note.requireCategory` | `false` | *Obsoleta:* `{ "N1": "warning" }`. |
+| `vfp.note.checkAscii` | `true` | *Obsoleta:* `{ "N5": "off" }`. |
+| `vfp.note.requireOnPublicMethods` | `false` | *Obsoleta:* `{ "N6": "information" }`. |
 | `vfp.trace.server` | `"off"` | Traza del protocolo LSP en el panel de salida (para diagnosticar problemas). |
 
 El núcleo también lee la clave `trace` de su sección de configuración (`"timing"` registra en el canal del servidor, con el prefijo `[timing]`, cuánto tardó cada request, cada recálculo de diagnósticos y el indexado). Esta extensión no la declara todavía, porque `vfp.trace` ya está ocupada por `vfp.trace.server`; la declara la extensión que lo especializa, bajo su propia sección de configuración.
+
+### Severidad por regla
+
+`vfp.diagnostics.rules` decide, por código, con qué severidad se publica cada regla —o si no se publica.
+Es un objeto: la clave es el código de la regla (o uno de sus alias) y el valor, una severidad.
+
+```jsonc
+"vfp.diagnostics.rules": {
+  "T1": "warning",   // subir: los tipos de argumento pasan a advertencia
+  "N5": "off",       // apagar: no avisar por los acentos del NOTE
+  "N1": "warning"    // encender: exigir la categoría del NOTE
+}
+```
+
+Los valores son `off`, `hint`, `information`, `warning` y `error`. Lo que no se nombra usa la severidad
+por defecto de la regla, que está en la columna «Severidad» de
+[Reglas de diagnóstico](#reglas-de-diagnóstico). Un código que no existe se ignora y queda anotado en el
+panel de salida del servidor. El editor autocompleta los códigos: salen del mismo registro de reglas.
+
+El valor también puede ser un objeto, para las reglas que tengan opciones propias además de la severidad:
+
+```jsonc
+"vfp.diagnostics.rules": { "T1": { "severity": "warning" } }
+```
+
+**Las claves viejas siguen valiendo**, marcadas como obsoletas: un `vfp.note.checkAscii` en `false`
+equivale a `{ "N5": "off" }`. Si una regla aparece en las dos, **gana `rules`**. Se quitan en la versión
+siguiente.
+
+**Para un equipo:** conviene escribir `rules` en el `.code-workspace` o en `.vscode/settings.json`
+versionados, y no en la configuración de cada uno, para que todos vean los mismos avisos.
 
 Comando: **Asistente VFP: Reindexar workspace**.
 

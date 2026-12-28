@@ -40,7 +40,7 @@ import { nativeSignature } from './data/nativeFunctions';
 import { completion, resolveCompletionItem } from './features/completion';
 import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from './features/noteDiagnostics';
 import { addLocalFix, removeSemicolonFix, toLspDiagnostic, type RuleContext } from './features/diagnostics';
-import { CORE_RULES, RuleRegistry } from './features/rules';
+import { CORE_RULES, RuleRegistry, settingAt } from './features/rules';
 import { argumentDiagnostics } from './features/argumentTypes';
 import { undeclaredVariableDiagnostics } from './features/undeclaredVariables';
 import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
@@ -56,12 +56,6 @@ export interface CoreSettings {
   maxFileSizeKB: number;
   fallbackComments: boolean;
   documentSymbols: boolean;
-  /** Advertir cuando el tipo de un argumento no coincide con el `AS` del parámetro. */
-  argumentTypes: boolean;
-  /** Advertir cuando un `dodefault()` pasa más argumentos que los que recibe el método del padre (A1). */
-  dodefaultArguments: boolean;
-  /** Avisar cuando un método asigna a una variable que no declaró (L1). */
-  undeclaredVariables: boolean;
   /** Colorear por significado encima de la gramática TextMate. */
   semanticTokens: boolean;
   /** Incluir en Find References los usos de receptor desconocido, al final de la lista. */
@@ -72,8 +66,11 @@ export interface CoreSettings {
   inlayHintParameterNames: boolean;
   /** CodeLens de subclases y overrides. */
   codeLens: boolean;
-  /** Reglas de la convención `NOTE` (N0–N6) y categorías de la plantilla `funcnote`. */
-  note: NoteSettings;
+  /**
+   * Categorías válidas al principio de un `NOTE`, y de la plantilla `funcnote`. Si se exige una, y las
+   * demás reglas de la convención, lo dice el registro de reglas (P3.2), no esto.
+   */
+  noteCategories: string[];
   /** Traza de tiempos en el canal de log del servidor. */
   trace: TraceMode;
 }
@@ -123,18 +120,8 @@ export function activeFolderIndex(folders: string[], workspaceFile: string | und
 }
 
 function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSettings {
-  const get = <T>(key: string, def: T): T => {
-    if (!raw) return def;
-    // Acepta tanto claves planas ("index.headersOnly") como anidadas.
-    if (key in raw) return raw[key] as T;
-    const parts = key.split('.');
-    let cur: unknown = raw;
-    for (const p of parts) {
-      if (cur && typeof cur === 'object' && p in (cur as Record<string, unknown>)) cur = (cur as Record<string, unknown>)[p];
-      else return def;
-    }
-    return cur as T;
-  };
+  // Acepta tanto claves planas ("index.headersOnly") como anidadas; lo mismo que usa el registro.
+  const get = <T>(key: string, def: T): T => settingAt(raw, key, def);
   return {
     extraRoots: get('extraRoots', [] as string[]),
     downstreamRoots: get('downstreamRoots', [] as string[]),
@@ -143,20 +130,12 @@ function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSetting
     maxFileSizeKB: get('index.maxFileSizeKB', 512),
     fallbackComments: get('docstring.fallbackComments', true),
     documentSymbols: get('features.documentSymbols', true),
-    argumentTypes: get('diagnostics.argumentTypes', true),
-    dodefaultArguments: get('diagnostics.dodefaultArguments', true),
-    undeclaredVariables: get('diagnostics.undeclaredVariables', true),
     semanticTokens: get('semanticTokens.enabled', true),
     referencesIncludeHeuristic: get('references.includeHeuristic', true),
     inlayHintTypes: get('inlayHints.types', true),
     inlayHintParameterNames: get('inlayHints.parameterNames', false),
     codeLens: get('codeLens.enabled', true),
-    note: {
-      categories: get('note.categories', [] as string[]),
-      requireCategory: get('note.requireCategory', false),
-      checkAscii: get('note.checkAscii', true),
-      requireOnPublicMethods: get('note.requireOnPublicMethods', false),
-    },
+    noteCategories: get('note.categories', [] as string[]),
     trace: readTraceMode(get('trace', 'off')),
   };
 }
@@ -428,7 +407,7 @@ export class LspHost {
     c.onCompletion(
       t('completion', async (p) => {
         const ctx = await this.cursorContext(p.textDocument.uri, p.position);
-        return ctx ? completion(ctx, { noteCategories: this.settings.note.categories }, this.api) : { isIncomplete: false, items: [] };
+        return ctx ? completion(ctx, { noteCategories: this.settings.noteCategories }, this.api) : { isIncomplete: false, items: [] };
       }),
     );
     // La doc (NOTE) se arma recién para el ítem que el usuario mira: la lista puede traer cientos.
@@ -546,7 +525,7 @@ export class LspHost {
         }
         if (text !== undefined) {
           const ctx = await this.cursorContext(uri, p.range.start);
-          actions.push(...noteCodeActions(p.textDocument.uri, p.context.diagnostics, p.range, text, ctx, this.settings.note));
+          actions.push(...noteCodeActions(p.textDocument.uri, p.context.diagnostics, p.range, text, ctx, this.noteSettings()));
         }
         for (const pl of this.plugins) {
           if (pl.codeActions) actions.push(...(await pl.codeActions(p.textDocument.uri, p.context.diagnostics, p.range, this.api)));
@@ -578,9 +557,26 @@ export class LspHost {
     } catch {
       this.rawSettings = {};
     }
-    this.settings = readCoreSettings(this.rawSettings[this.section] as Record<string, unknown> | undefined);
+    const seccion = this.rawSettings[this.section] as Record<string, unknown> | undefined;
+    this.settings = readCoreSettings(seccion);
+    // Las severidades por regla (P3.2). Los plugins ya registraron las suyas: `register` corre al
+    // armar la conexión, antes del primer `loadSettings`.
+    this.rules.configure(seccion, (m) => this.connection.console.log(m));
     this.headersGlob = undefined;
     this.tracer.setMode(this.settings.trace);
+  }
+
+  /**
+   * Las reglas de `NOTE` que hay que correr, según el registro. `noteDiagnostics` las recibe como
+   * booleanos porque no sabe de severidades: quién está encendida se decide acá.
+   */
+  private noteSettings(): NoteSettings {
+    return {
+      categories: this.settings.noteCategories,
+      requireCategory: !this.rules.isOff('N1'),
+      checkAscii: !this.rules.isOff('N5'),
+      requireOnPublicMethods: !this.rules.isOff('N6'),
+    };
   }
 
   /** Configuración que, al cambiar, obliga a reindexar. La traza no: solo enciende el cronómetro. */
@@ -914,12 +910,12 @@ export class LspHost {
     const text = doc.getText();
     const lines = splitLines(text);
     try {
-      for (const d of noteDiagnostics(entry, lines, this.settings.note, this.index)) push(d);
+      for (const d of noteDiagnostics(entry, lines, this.noteSettings(), this.index)) push(d);
     } catch (e) {
       this.connection.console.error(`NOTE: ${(e as Error).message}`);
     }
     lap('note');
-    const argChecks = { types: this.settings.argumentTypes, dodefaultArguments: this.settings.dodefaultArguments };
+    const argChecks = { types: !this.rules.isOff('T1'), dodefaultArguments: !this.rules.isOff('A1') };
     if (argChecks.types || argChecks.dodefaultArguments) {
       try {
         for (const d of argumentDiagnostics(uri, text, parsed, this.index, this.resolver, entry.layer, argChecks)) push(d);
@@ -928,7 +924,7 @@ export class LspHost {
       }
       lap('argumentos');
     }
-    if (this.settings.undeclaredVariables) {
+    if (!this.rules.isOff('L1')) {
       try {
         for (const d of undeclaredVariableDiagnostics(uri, text, parsed, this.api)) push(d);
       } catch (e) {

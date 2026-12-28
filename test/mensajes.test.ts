@@ -9,6 +9,7 @@ import { Resolver } from '../src/core/features/resolve';
 import { noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from '../src/core/features/noteDiagnostics';
 import { argumentDiagnostics } from '../src/core/features/argumentTypes';
 import { undeclaredVariableDiagnostics } from '../src/core/features/undeclaredVariables';
+import { suppressionsOf } from '../src/core/features/suppressions';
 import type { ParseDiagnostic } from '../src/core/model';
 import { toLspDiagnostic } from '../src/core/features/diagnostics';
 import type { HostApi, VfpPlugin } from '../src/core/plugin';
@@ -49,6 +50,8 @@ beforeAll(() => {
   }
   // D1 tampoco: todos los NOTE huérfanos de los fixtures están dentro de un cuerpo, así que son N4.
   corpus.push({ uri: 'file:///c:/mensajes/Suelto.prg', text: 'NOTE\t[Contrato] Un NOTE que no documenta nada.\r\n\r\nlcSuelto = 1\r\n' });
+  // S1 tampoco: ningún fixture tiene directivas de supresión.
+  corpus.push({ uri: 'file:///c:/mensajes/Callado.prg', text: '* vfp-disable-next-line\r\nlcAlgo = 1\r\n' });
   // A1 no sale de ningún fixture: el marcador de Hija.prg es justamente para escribir el caso.
   const hija = path.join(FIXTURES, 'herencia', 'Hija.prg');
   corpus.push({
@@ -69,6 +72,7 @@ function diagnosticosDe(c: Caso): ParseDiagnostic[] {
     ...noteDiagnostics({ uri: c.uri, parsed, layer: WS }, lines, NOTE, index),
     ...argumentDiagnostics(c.uri, c.text, parsed, index, resolver, WS, { types: true, dodefaultArguments: true }),
     ...undeclaredVariableDiagnostics(c.uri, c.text, parsed, api),
+    ...suppressionsOf(lines).diagnostics,
   ];
 }
 
@@ -101,7 +105,7 @@ describe('P2.5: formato de los mensajes de diagnóstico', () => {
   });
 
   it('el corpus cubre todas las reglas del núcleo', () => {
-    expect(codigosEmitidos()).toEqual(['A1', 'D1', 'D2', 'L1', 'N0', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'T1']);
+    expect(codigosEmitidos()).toEqual(['A1', 'D1', 'D2', 'L1', 'N0', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'S1', 'T1']);
   });
 });
 

@@ -91,6 +91,7 @@ herramienta de calidad— un **tipo** (`bug`, `codeSmell` o `vulnerability`), un
 | <a id="n6"></a>**N6** | Método público de una clase base sin `NOTE` | information | note | Un método público de una clase con descendientes no tiene `NOTE`. Apagada por defecto (`vfp.note.requireOnPublicMethods`). | Generar el `NOTE` desde la firma |
 | <a id="t1"></a>**T1** | Tipo de argumento distinto del `AS` del parámetro | information | tipos | Un argumento de tipo inequívoco que no coincide con el `AS` del parámetro, en una llamada resuelta sin heurística. Información y no advertencia: son muchos y casi ninguno rompe algo hoy. | — |
 | <a id="a1"></a>**A1** | Más argumentos que parámetros en `dodefault()` | warning | herencia | Un `dodefault( a, b, c )` que le pasa al método del padre más argumentos de los que recibe: eso da error en tiempo de ejecución. Se apaga con `vfp.diagnostics.dodefaultArguments`. | — |
+| <a id="s1"></a>**S1** | Supresión sin código | information | sintaxis | Un comentario `vfp-disable…` que no nombra ninguna regla: no suprime nada. Ver [Supresión en el código](#supresión-en-el-código). | — |
 | <a id="l1"></a>**L1** | Variable no declarada | information | variables | Un método que asigna a una variable con convención de VFP (`lcTexto`, `tnValor`) que no declaró. Se apaga con `vfp.diagnostics.undeclaredVariables`. | Declarar la variable como `local` |
 
 El detalle de cada una —qué mira, qué no mira y por qué— está en [Funcionalidades](#funcionalidades).
@@ -123,6 +124,37 @@ El detalle de cada una —qué mira, qué no mira y por qué— está en [Funcio
 | `vfp.trace.server` | `"off"` | Traza del protocolo LSP en el panel de salida (para diagnosticar problemas). |
 
 El núcleo también lee la clave `trace` de su sección de configuración (`"timing"` registra en el canal del servidor, con el prefijo `[timing]`, cuánto tardó cada request, cada recálculo de diagnósticos y el indexado). Esta extensión no la declara todavía, porque `vfp.trace` ya está ocupada por `vfp.trace.server`; la declara la extensión que lo especializa, bajo su propia sección de configuración.
+
+### Supresión en el código
+
+Un comentario calla una regla donde el aviso no corresponde, sin apagarla en todo el workspace:
+
+```foxpro
+* vfp-disable-next-line T1
+this.Metodo( lnValor )
+
+lnTotal = 0                        && vfp-disable-line L1
+
+* vfp-disable T1                   && desde acá
+loX = this.Resolver( lcClave )
+* vfp-enable T1                    && hasta acá
+```
+
+- **`disable-next-line`** calla la línea siguiente; **`disable-line`**, la línea donde está escrito;
+  **`disable`** abre un tramo que corta un **`enable`** del mismo código, o el final del archivo.
+- Los códigos van separados por coma o por espacio, y no distinguen mayúsculas. Un alias vale igual
+  que el código (`argTypeMismatch` calla `T1`).
+- **Hay que nombrar la regla.** No existe la supresión «de todo»: callar lo que todavía no existe es la
+  forma más fácil de que una regla nueva nazca ya ignorada. Una directiva sin códigos no suprime nada y
+  se avisa con [`S1`](#s1).
+- **`D2` no se puede suprimir.** Es un error de compilación: el comentario se come la declaración
+  siguiente y la función desaparece. Callarlo no lo arregla.
+- Solo cuentan los comentarios de verdad: un `vfp-disable` dentro de un string o de un
+  `TEXT…ENDTEXT` es texto.
+- Cada aviso suprimible ofrece el quick fix **Suprimir `X` en esta línea**, que escribe la directiva
+  arriba con la misma indentación —o le suma el código a la que ya esté.
+
+Una distribución que use el núcleo puede declarar su propio prefijo además de `vfp-`.
 
 ### Severidad por regla
 

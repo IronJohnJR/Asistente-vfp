@@ -543,6 +543,38 @@
                   "additionalProperties": true
                 }
               ]
+            },
+            "S1": {
+              "markdownDescription": "**Supresión sin código** — sintaxis. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
             }
           },
           "additionalProperties": {

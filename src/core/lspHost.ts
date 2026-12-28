@@ -41,6 +41,7 @@ import { completion, resolveCompletionItem } from './features/completion';
 import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from './features/noteDiagnostics';
 import { addLocalFix, removeSemicolonFix, toLspDiagnostic, type RuleContext } from './features/diagnostics';
 import { CORE_RULES, RuleRegistry, settingAt } from './features/rules';
+import { DEFAULT_SUPPRESS_PREFIX, suppressFix, suppressionsOf } from './features/suppressions';
 import { argumentDiagnostics } from './features/argumentTypes';
 import { undeclaredVariableDiagnostics } from './features/undeclaredVariables';
 import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
@@ -88,6 +89,11 @@ export interface HostOptions {
    * Sin ella no se emite `codeDescription`.
    */
   docBaseUrl?: string;
+  /**
+   * Prefijos que valen en los comentarios de supresión (`* <prefijo>-disable-next-line T1`). El del
+   * núcleo, `vfp`, vale siempre; el primero de la lista es el que escriben los quick fixes.
+   */
+  suppressPrefixes?: string[];
 }
 
 /** El README del núcleo. Una distribución que lo incluya pasa el suyo en `docBaseUrl`. */
@@ -152,6 +158,8 @@ export class LspHost {
   private readonly prefix: string;
   private readonly source: string;
   private readonly ruleContext: RuleContext;
+  /** Prefijos de las directivas de supresión; el primero es el que escribe el quick fix. */
+  private readonly suppressPrefixes: string[];
   private documents = new Map<string, TextDocument>();
   private parsedByVersion = new Map<string, { version: number; parsed: ParsedFile }>();
   /** Último resultado de `semanticTokens/full` por documento, para responder `/full/delta`. */
@@ -182,6 +190,8 @@ export class LspHost {
     this.prefix = options.requestPrefix ?? 'asistenteVfp';
     this.source = options.diagnosticSource ?? 'Asistente VFP';
     this.ruleContext = { rules: this.rules, docBaseUrl: options.docBaseUrl ?? DEFAULT_DOC_URL };
+    // El prefijo del núcleo vale siempre, además del que traiga la distribución.
+    this.suppressPrefixes = [...new Set([...(options.suppressPrefixes ?? []), DEFAULT_SUPPRESS_PREFIX])];
     this.resolver = new Resolver(this.index, () => this.plugins, () => this.api);
     this.tracer = new Tracer((m) => connection.console.log(m));
     this.api = {
@@ -522,6 +532,8 @@ export class LspHost {
           if (fix) actions.push(fix);
           const local = addLocalFix(p.textDocument.uri, d, text?.includes('\r\n') ? '\r\n' : '\n');
           if (local) actions.push(local);
+          const callar = suppressFix(p.textDocument.uri, d, lines, this.suppressPrefixes[0], text?.includes('\r\n') ? '\r\n' : '\n');
+          if (callar) actions.push(callar);
         }
         if (text !== undefined) {
           const ctx = await this.cursorContext(uri, p.range.start);
@@ -900,15 +912,19 @@ export class LspHost {
     let base = reclassifyNoteDiagnostics(parsed.diagnostics, parsed);
     for (const pl of this.plugins) if (pl.transformDiagnostics) base = pl.transformDiagnostics(base, entry, this.api);
     const diagnostics: Diagnostic[] = [];
-    /** Publica el diagnóstico, salvo que su regla esté apagada. */
+    const text = doc.getText();
+    const lines = splitLines(text);
+    // Las directivas del archivo (P3.3), una sola vez: después se consultan por diagnóstico.
+    const callados = suppressionsOf(lines, this.suppressPrefixes, this.rules);
+    /** Publica el diagnóstico, salvo que su regla esté apagada o suprimida en esa línea. */
     const push = (d: ParseDiagnostic): void => {
+      if (callados.map.has(d.range.start.line, d.code)) return;
       const lsp = toLspDiagnostic(d, this.source, this.ruleContext);
       if (lsp) diagnostics.push(lsp);
     };
     for (const d of base) push(d);
+    for (const d of callados.diagnostics) push(d);
     lap('core');
-    const text = doc.getText();
-    const lines = splitLines(text);
     try {
       for (const d of noteDiagnostics(entry, lines, this.noteSettings(), this.index)) push(d);
     } catch (e) {

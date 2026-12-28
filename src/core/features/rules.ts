@@ -380,4 +380,16 @@ export const CORE_RULES: RuleDef[] = [
     legacySetting: { key: 'diagnostics.undeclaredVariables', default: true },
     tags: ['alcance'],
   },
+  {
+    code: 'S1',
+    title: 'Supresión sin código',
+    defaultSeverity: 'information',
+    category: 'sintaxis',
+    type: 'codeSmell',
+    // Apagar en silencio lo que todavía no existe es cómo una regla nueva nace ya ignorada.
+    impacts: mantenibilidad('low'),
+    remediation: 5,
+    docAnchor: 's1',
+    tags: ['supresion'],
+  },
 ];

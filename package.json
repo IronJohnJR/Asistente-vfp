@@ -640,6 +640,44 @@
                 }
               ]
             },
+            "S138": {
+              "markdownDescription": "**Método más largo que el máximo configurado** — estilo. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    },
+                    "max": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "default": 100,
+                      "description": "Máximo de líneas de código por método, sin contar blancos, comentarios ni bloques TEXT."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
             "S1": {
               "markdownDescription": "**Supresión sin código** — sintaxis. Por defecto: `information`.",
               "anyOf": [

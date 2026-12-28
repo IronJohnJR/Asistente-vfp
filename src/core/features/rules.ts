@@ -20,7 +20,7 @@
 export type RuleSeverity = 'off' | 'hint' | 'information' | 'warning' | 'error';
 
 /** De qué habla la regla. Sirve para agrupar en la documentación y en la configuración. */
-export type RuleCategory = 'sintaxis' | 'note' | 'framework' | 'tipos' | 'variables' | 'herencia';
+export type RuleCategory = 'sintaxis' | 'note' | 'framework' | 'tipos' | 'variables' | 'herencia' | 'estilo';
 
 /** Naturaleza del problema, con los nombres de Sonar. */
 export type RuleType = 'bug' | 'codeSmell' | 'vulnerability';
@@ -223,6 +223,16 @@ export class RuleRegistry {
   optionsOf(code: string): Record<string, unknown> {
     const def = this.get(code);
     return (def && this.options.get(def.code)) ?? {};
+  }
+
+  /**
+   * Opción numérica de una regla (el umbral de `S138`, por ejemplo), o `fallback` si no está o si lo
+   * que escribieron no es un entero positivo. Una opción mal escrita no puede apagar la regla en
+   * silencio ni hacerla avisar de todo.
+   */
+  numberOption(code: string, key: string, fallback: number): number {
+    const v = this.optionsOf(code)[key];
+    return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : fallback;
   }
 
   /**
@@ -538,6 +548,19 @@ export const CORE_RULES: RuleDef[] = [
     remediation: 5,
     docAnchor: 'l2',
     tags: ['alcance'],
+  },
+  {
+    code: 'S138',
+    title: 'Método más largo que el máximo configurado',
+    defaultSeverity: 'information',
+    category: 'estilo',
+    type: 'codeSmell',
+    impacts: mantenibilidad('medium'),
+    // Partir un método largo es trabajo de una hora, no de cinco minutos. Sonar lo cobra por línea de
+    // más (remediación lineal, A13); acá el costo es fijo, como en todas las demás.
+    remediation: 60,
+    docAnchor: 's138',
+    tags: ['estilo'],
   },
   {
     code: 'S1',

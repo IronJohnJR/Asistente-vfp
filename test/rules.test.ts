@@ -191,7 +191,7 @@ describe('P3.7: registro, package.json y README', () => {
   const registro = new RuleRegistry(CORE_RULES);
   registro.configure({});
 
-  it('las dieciséis reglas del núcleo coinciden en los tres lugares', () => {
+  it('las reglas del núcleo coinciden en los tres lugares', () => {
     expect(ruleDocsProblems(CORE_RULES, { schema, readme, severityOf: (c) => registro.severityOf(c) })).toEqual([]);
   });
 

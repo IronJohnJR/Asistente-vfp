@@ -43,6 +43,7 @@ import { inlayHints } from './features/inlayHints';
 import { codeLenses, SHOW_LOCATIONS_COMMAND } from './features/codeLens';
 import { foldingRanges } from './features/folding';
 import { prepareRename, readOnlyReason, renameEdits, renameWarning, RenameError } from './features/rename';
+import { DEFAULT_MAX_METHOD_LINES, LONG_METHOD, longMethodDiagnostics } from './features/methodLength';
 import { selectionRanges } from './features/selectionRange';
 import { nativeSignature } from './data/nativeFunctions';
 import { completion, resolveCompletionItem } from './features/completion';
@@ -1077,6 +1078,15 @@ export class LspHost {
         this.connection.console.error(`Locales sin usar: ${(e as Error).message}`);
       }
       lap('locales');
+    }
+    if (!this.rules.isOff(LONG_METHOD)) {
+      try {
+        const max = this.rules.numberOption(LONG_METHOD, 'max', DEFAULT_MAX_METHOD_LINES);
+        for (const d of longMethodDiagnostics(uri, text, parsed, this.api, max)) push(d);
+      } catch (e) {
+        this.connection.console.error(`Métodos largos: ${(e as Error).message}`);
+      }
+      lap('métodos largos');
     }
     if (!this.rules.isOff('N7')) {
       try {

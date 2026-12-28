@@ -13,6 +13,7 @@ import { suppressionsOf } from '../src/core/features/suppressions';
 import { deprecatedUseDiagnostics } from '../src/core/features/deprecatedUses';
 import { unusedLocalDiagnostics } from '../src/core/features/unusedLocals';
 import { longMethodDiagnostics } from '../src/core/features/methodLength';
+import { deepNestingDiagnostics } from '../src/core/features/nesting';
 import { buildCursorContext } from '../src/core/features/resolve';
 import type { ParseDiagnostic } from '../src/core/model';
 import { toLspDiagnostic } from '../src/core/features/diagnostics';
@@ -64,6 +65,18 @@ beforeAll(() => {
     uri: 'file:///c:/mensajes/Larga.prg',
     text: ['function Interminable', ...Array.from({ length: 120 }, (_, i) => `\tlnX = ${i}`), 'endfunc', ''].join('\r\n'),
   });
+  // S134 tampoco: ningún fixture anida condicionales tan hondo.
+  corpus.push({
+    uri: 'file:///c:/mensajes/Anidada.prg',
+    text: [
+      'function Enredada',
+      ...Array.from({ length: 5 }, (_, i) => `${'\t'.repeat(i + 1)}if lnX = ${i}`),
+      '\t\t\t\t\t\tlnY = 1',
+      ...Array.from({ length: 5 }, (_, i) => `${'\t'.repeat(5 - i)}endif`),
+      'endfunc',
+      '',
+    ].join('\r\n'),
+  });
   // A1 no sale de ningún fixture: el marcador de Hija.prg es justamente para escribir el caso.
   const hija = path.join(FIXTURES, 'herencia', 'Hija.prg');
   corpus.push({
@@ -86,6 +99,7 @@ function diagnosticosDe(c: Caso): ParseDiagnostic[] {
     ...undeclaredVariableDiagnostics(c.uri, c.text, parsed, api),
     ...unusedLocalDiagnostics(c.uri, c.text, parsed, api),
     ...longMethodDiagnostics(c.uri, c.text, parsed, api),
+    ...deepNestingDiagnostics(c.uri, c.text, parsed, api),
     ...deprecatedUseDiagnostics(buildCursorContext(c.uri, c.text, parsed, { line: 0, character: 0 }, index, WS), resolver),
     ...suppressionsOf(lines).diagnostics,
   ];
@@ -120,7 +134,7 @@ describe('P2.5: formato de los mensajes de diagnóstico', () => {
   });
 
   it('el corpus cubre todas las reglas del núcleo', () => {
-    expect(codigosEmitidos()).toEqual(['A1', 'D1', 'D2', 'L1', 'L2', 'N0', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'N7', 'S1', 'S138', 'T1', 'T2']);
+    expect(codigosEmitidos()).toEqual(['A1', 'D1', 'D2', 'L1', 'L2', 'N0', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'N7', 'S1', 'S134', 'S138', 'T1', 'T2']);
   });
 });
 

@@ -8,6 +8,7 @@ import { semanticTokens } from '../src/core/features/semanticTokens';
 import { deprecatedUseDiagnostics } from '../src/core/features/deprecatedUses';
 import { unusedLocalDiagnostics } from '../src/core/features/unusedLocals';
 import { longMethodDiagnostics } from '../src/core/features/methodLength';
+import { deepNestingDiagnostics } from '../src/core/features/nesting';
 import { foldingRanges } from '../src/core/features/folding';
 import { completion, templateCompletion } from '../src/core/features/completion';
 import { argumentDiagnostics, ASSIGN_TYPE_MISMATCH, DODEFAULT_ARITY } from '../src/core/features/argumentTypes';
@@ -353,11 +354,11 @@ describe.skipIf(!root)('bench', () => {
   }, 600_000);
 
   /**
-   * P3.4: las dos reglas nuevas corren en cada recálculo de diagnósticos, así que entran en el
+   * P3.4: estas reglas corren en cada recálculo de diagnósticos, así que entran en el
    * presupuesto de «al editar» (300 ms). N7 resuelve identificadores, que es lo caro: el filtro del
    * índice (`maybeDeprecated`) tiene que dejar afuera casi todos antes de pagar la resolución.
    */
-  it('usos obsoletos (N7), locales sin usar (L2) y métodos largos (S138) en los archivos más grandes', async () => {
+  it('usos obsoletos (N7), locales sin usar (L2), métodos largos (S138) y anidamiento (S134) en los archivos más grandes', async () => {
     const index = new SymbolIndex();
     await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
     const resolver = new Resolver(index, () => [], () => ({}) as HostApi);
@@ -380,6 +381,7 @@ describe.skipIf(!root)('bench', () => {
     let peorN7 = 0;
     let peorL2 = 0;
     let peorS138 = 0;
+    let peorS134 = 0;
     for (const f of archivos.slice(0, 5)) {
       const text = readPrgSync(f.path);
       const parsed = parsePrg(text, f.uri);
@@ -397,15 +399,22 @@ describe.skipIf(!root)('bench', () => {
       const s138 = longMethodDiagnostics(f.uri, text, parsed, api);
       const msS138 = Date.now() - t2;
 
+      const t3 = Date.now();
+      const s134 = deepNestingDiagnostics(f.uri, text, parsed, api);
+      const msS134 = Date.now() - t3;
+
       peorL2 = Math.max(peorL2, msL2);
       peorN7 = Math.max(peorN7, msN7);
       peorS138 = Math.max(peorS138, msS138);
+      peorS134 = Math.max(peorS134, msS134);
       console.log(
-        `${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  L2 ${msL2} ms (${l2.length})  N7 ${msN7} ms (${n7.length})  S138 ${msS138} ms (${s138.length})`,
+        `${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  L2 ${msL2} ms (${l2.length})  N7 ${msN7} ms (${n7.length})  S138 ${msS138} ms (${s138.length})  S134 ${msS134} ms (${s134.length})`,
       );
     }
-    console.log(`peor caso: L2 ${peorL2} ms, N7 ${peorN7} ms, S138 ${peorS138} ms (presupuesto al editar: 300 ms)`);
-    expect(peorL2 + peorN7 + peorS138).toBeLessThanOrEqual(300);
+    console.log(
+      `peor caso: L2 ${peorL2} ms, N7 ${peorN7} ms, S138 ${peorS138} ms, S134 ${peorS134} ms (presupuesto al editar: 300 ms)`,
+    );
+    expect(peorL2 + peorN7 + peorS138 + peorS134).toBeLessThanOrEqual(300);
     expect(archivos.length).toBeGreaterThan(0);
   }, 600_000);
 });

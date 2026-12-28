@@ -678,6 +678,44 @@
                 }
               ]
             },
+            "S134": {
+              "markdownDescription": "**Condicionales anidadas más profundo que el máximo configurado** — estilo. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    },
+                    "max": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "default": 4,
+                      "description": "Niveles de condicionales (`if`, `do case`) que se pueden anidar antes de avisar."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
             "S1": {
               "markdownDescription": "**Supresión sin código** — sintaxis. Por defecto: `information`.",
               "anyOf": [

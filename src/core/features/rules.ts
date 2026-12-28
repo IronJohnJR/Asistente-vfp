@@ -563,6 +563,18 @@ export const CORE_RULES: RuleDef[] = [
     tags: ['estilo'],
   },
   {
+    code: 'S134',
+    title: 'Condicionales anidadas más profundo que el máximo configurado',
+    defaultSeverity: 'information',
+    category: 'estilo',
+    type: 'codeSmell',
+    impacts: mantenibilidad('medium'),
+    // Desanidar es reescribir la lógica del método: no son cinco minutos, pero tampoco una tarde.
+    remediation: 60,
+    docAnchor: 's134',
+    tags: ['estilo'],
+  },
+  {
     code: 'S1',
     title: 'Supresión sin código',
     defaultSeverity: 'information',

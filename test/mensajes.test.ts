@@ -10,8 +10,10 @@ import { noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from '.
 import { argumentDiagnostics } from '../src/core/features/argumentTypes';
 import { undeclaredVariableDiagnostics } from '../src/core/features/undeclaredVariables';
 import type { ParseDiagnostic } from '../src/core/model';
+import { toLspDiagnostic } from '../src/core/features/diagnostics';
 import type { HostApi, VfpPlugin } from '../src/core/plugin';
-import { FIXTURES } from './helpers';
+import { CORE_RULES, RuleRegistry } from '../src/core/features/rules';
+import { coreRuleContext, FIXTURES } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'ws', priority: 0, role: 'source' };
 const index = new SymbolIndex();
@@ -71,6 +73,7 @@ function diagnosticosDe(c: Caso): ParseDiagnostic[] {
 }
 
 const todos = (): ParseDiagnostic[] => corpus.flatMap(diagnosticosDe);
+const codigosEmitidos = (): string[] => [...new Set(todos().map((d) => d.code))].sort();
 
 /**
  * P2.5: el formato de los mensajes. Vale para los que ya están y para los que vengan: una regla nueva
@@ -98,19 +101,30 @@ describe('P2.5: formato de los mensajes de diagnóstico', () => {
   });
 
   it('el corpus cubre todas las reglas del núcleo', () => {
-    expect([...new Set(todos().map((d) => d.code))].sort()).toEqual([
-      'A1',
-      'D1',
-      'D2',
-      'L1',
-      'N0',
-      'N1',
-      'N2',
-      'N3',
-      'N4',
-      'N5',
-      'N6',
-      'argTypeMismatch',
-    ]);
+    expect(codigosEmitidos()).toEqual(['A1', 'D1', 'D2', 'L1', 'N0', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'T1']);
+  });
+});
+
+/**
+ * P3.1: el registro y lo que se emite tienen que decir lo mismo. Es la verificación que pide la spec, y
+ * va acá porque el corpus del guardián de P2.5 ya junta todos los diagnósticos que el núcleo sabe emitir.
+ */
+describe('P3.1: el registro de reglas y lo que se emite', () => {
+  it('cada código emitido está registrado, y cada regla del registro se emite', () => {
+    const registro = new RuleRegistry(CORE_RULES);
+    const emitidos = codigosEmitidos();
+    for (const code of emitidos) expect(registro.has(code), `${code} no está en el registro`).toBe(true);
+    expect(CORE_RULES.map((r) => r.code).sort()).toEqual(emitidos);
+  });
+
+  it('la severidad y el link salen del registro', () => {
+    const ctx = coreRuleContext();
+    for (const d of todos()) {
+      const lsp = toLspDiagnostic(d, undefined, ctx)!;
+      expect(lsp, `${d.code} no se publicó`).toBeDefined();
+      expect(lsp.codeDescription!.href, `${d.code} sin link`).toBe(
+        `https://ejemplo.test/README.md#${ctx.rules.get(d.code)!.docAnchor}`,
+      );
+    }
   });
 });

@@ -6,7 +6,8 @@ import { pathToUri } from '../src/core/uri';
 import { buildCursorContext } from '../src/core/features/resolve';
 import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from '../src/core/features/noteDiagnostics';
 import { toLspDiagnostic } from '../src/core/features/diagnostics';
-import { fixturePath, posOf } from './helpers';
+import { CORE_RULES, RuleRegistry } from '../src/core/features/rules';
+import { coreRuleContext, fixturePath, posOf } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'notas', priority: 0, role: 'source' };
 const index = new SymbolIndex();
@@ -73,7 +74,7 @@ describe('reglas de la convención NOTE', () => {
     const parsed = parsePrg(text, pathToUri(TRAMPA));
     const d = noteDiagnostics({ uri: pathToUri(TRAMPA), parsed, layer: WS }, splitLines(text), NEUTRO, index).find((x) => x.code === 'N0')!;
     expect(d.message).toContain('Sumar');
-    expect(d.severity).toBe('hint');
+    expect(new RuleRegistry(CORE_RULES).severityOf('N0')).toBe('hint');
     expect(d.tags).toEqual([2]);
   });
 
@@ -103,7 +104,7 @@ describe('quick fixes de NOTE', () => {
   it('agrega los parámetros que faltan, respetando los `;` y la indentación', () => {
     const text =
       'NOTE\t[Gotcha] Algo. ;\r\n\t\tParametros: ;\r\n\t\t\ttcUno - Uno.\r\nfunction Algo( tcUno as String, tnDos as Integer ) as Void\r\nendfunc\r\n';
-    const d = diags(text, NEUTRO).map((x) => toLspDiagnostic(x));
+    const d = diags(text, NEUTRO).map((x) => toLspDiagnostic(x, undefined, coreRuleContext())!);
     const n2 = d.filter((x) => x.code === 'N2' && (x.data as { kind?: string })?.kind === 'noteAddParams');
     const actions = noteCodeActions(URI, n2, n2[0].range, text, undefined, NEUTRO);
     const add = actions.find((a) => a.title.includes('tnDos'))!;
@@ -112,7 +113,7 @@ describe('quick fixes de NOTE', () => {
 
   it('ofrece cada categoría configurada', () => {
     const text = 'NOTE\tSin categoria.\r\nfunction Algo() as Void\r\nendfunc\r\n';
-    const n1 = diags(text, EXIGENTE).map((x) => toLspDiagnostic(x)).filter((x) => x.code === 'N1');
+    const n1 = diags(text, EXIGENTE).map((x) => toLspDiagnostic(x, undefined, coreRuleContext())!).filter((x) => x.code === 'N1');
     const actions = noteCodeActions(URI, n1, n1[0].range, text, undefined, EXIGENTE);
     expect(actions.map((a) => a.title)).toEqual(['NOTE: usar categoría [Contrato]', 'NOTE: usar categoría [Gotcha]']);
     expect(actions[0].edit!.changes![URI][0].newText).toBe('NOTE\t[Contrato] Sin categoria.');

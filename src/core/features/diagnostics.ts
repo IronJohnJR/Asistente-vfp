@@ -6,6 +6,7 @@
 
 import { CodeAction, CodeActionKind, Diagnostic, DiagnosticSeverity, DiagnosticTag, TextEdit } from 'vscode-languageserver-types';
 import { ParseDiagnostic } from '../model';
+import { RuleRegistry, type RuleSeverity } from './rules';
 import type { AddLocalData } from './undeclaredVariables';
 
 /**
@@ -21,18 +22,40 @@ export function symbolName(decl: { name: string; className?: string }): string {
 
 export const DIAGNOSTIC_SOURCE = 'Asistente VFP';
 
-const SEVERITY: Record<ParseDiagnostic['severity'], DiagnosticSeverity> = {
+const SEVERITY: Record<Exclude<RuleSeverity, 'off'>, DiagnosticSeverity> = {
   error: DiagnosticSeverity.Error,
   warning: DiagnosticSeverity.Warning,
-  info: DiagnosticSeverity.Information,
+  information: DiagnosticSeverity.Information,
   hint: DiagnosticSeverity.Hint,
 };
 
-export function toLspDiagnostic(d: ParseDiagnostic, source = DIAGNOSTIC_SOURCE): Diagnostic {
+/** De dónde salen la severidad y el link a la documentación de cada regla. */
+export interface RuleContext {
+  rules: RuleRegistry;
+  /** URL del README de esta distribución. Sin ella, el diagnóstico no lleva link. */
+  docBaseUrl?: string;
+}
+
+/** Severidad con la que se publica una ocurrencia, o undefined si la regla está apagada. */
+function severityOf(d: ParseDiagnostic, rules?: RuleRegistry): Exclude<RuleSeverity, 'off'> | undefined {
+  // Una regla sin registrar sale como advertencia: es visible, y P3.7 hace que no pase inadvertida.
+  const s = d.severity ?? rules?.severityOf(d.code) ?? 'warning';
+  return s === 'off' ? undefined : s;
+}
+
+/**
+ * Pasa un diagnóstico al formato del editor. Devuelve `undefined` cuando la regla está en `off`: eso
+ * es lo que significa apagarla, que no se publique.
+ */
+export function toLspDiagnostic(d: ParseDiagnostic, source = DIAGNOSTIC_SOURCE, ctx?: RuleContext): Diagnostic | undefined {
+  const severity = severityOf(d, ctx?.rules);
+  if (!severity) return undefined;
+  const anchor = ctx?.rules.get(d.code)?.docAnchor;
   return {
     range: d.range,
-    severity: SEVERITY[d.severity],
+    severity: SEVERITY[severity],
     code: d.code,
+    codeDescription: ctx?.docBaseUrl && anchor ? { href: `${ctx.docBaseUrl}#${anchor}` } : undefined,
     source,
     message: d.message,
     data: d.data,

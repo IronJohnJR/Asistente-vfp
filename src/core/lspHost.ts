@@ -8,7 +8,7 @@ import * as path from 'path';
 import { ErrorCodes, ResponseError, type Connection, type InitializeResult, type ServerCapabilities } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { CodeAction, Diagnostic } from 'vscode-languageserver-types';
-import { ParsedFile } from './model';
+import { ParseDiagnostic, ParsedFile } from './model';
 import { FileEntry, LayerInfo, SymbolIndex } from './index/symbolIndex';
 import { headersOnlyMatcher, parseFile, ParseCache, scanRoots, ScanOptions } from './index/workspaceScanner';
 import { DEFAULT_CALL_NAMES, parsePrg } from './parser/prgParser';
@@ -39,7 +39,8 @@ import { selectionRanges } from './features/selectionRange';
 import { nativeSignature } from './data/nativeFunctions';
 import { completion, resolveCompletionItem } from './features/completion';
 import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from './features/noteDiagnostics';
-import { addLocalFix, removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
+import { addLocalFix, removeSemicolonFix, toLspDiagnostic, type RuleContext } from './features/diagnostics';
+import { CORE_RULES, RuleRegistry } from './features/rules';
 import { argumentDiagnostics } from './features/argumentTypes';
 import { undeclaredVariableDiagnostics } from './features/undeclaredVariables';
 import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
@@ -85,7 +86,15 @@ export interface HostOptions {
   requestPrefix?: string;
   name?: string;
   diagnosticSource?: string;
+  /**
+   * URL del README de esta distribución, para que el código de cada aviso sea un link a su regla.
+   * Sin ella no se emite `codeDescription`.
+   */
+  docBaseUrl?: string;
 }
+
+/** El README del núcleo. Una distribución que lo incluya pasa el suyo en `docBaseUrl`. */
+const DEFAULT_DOC_URL = 'https://github.com/IronJohnJR/Asistente-vfp/blob/main/README.md';
 
 export const WORKSPACE_LAYER: LayerInfo = { id: 'workspace', label: 'Workspace', priority: 0, role: 'source', quality: 'fuente' };
 
@@ -154,6 +163,8 @@ function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSetting
 
 export class LspHost {
   readonly index = new SymbolIndex();
+  /** Las reglas de este host: las del núcleo, más las que sumen los plugins al registrarse. */
+  readonly rules = new RuleRegistry(CORE_RULES);
   readonly resolver: Resolver;
   readonly api: HostApi;
   readonly tracer: Tracer;
@@ -161,6 +172,7 @@ export class LspHost {
   private readonly section: string;
   private readonly prefix: string;
   private readonly source: string;
+  private readonly ruleContext: RuleContext;
   private documents = new Map<string, TextDocument>();
   private parsedByVersion = new Map<string, { version: number; parsed: ParsedFile }>();
   /** Último resultado de `semanticTokens/full` por documento, para responder `/full/delta`. */
@@ -190,12 +202,14 @@ export class LspHost {
     this.section = options.configSection ?? 'vfp';
     this.prefix = options.requestPrefix ?? 'asistenteVfp';
     this.source = options.diagnosticSource ?? 'Asistente VFP';
+    this.ruleContext = { rules: this.rules, docBaseUrl: options.docBaseUrl ?? DEFAULT_DOC_URL };
     this.resolver = new Resolver(this.index, () => this.plugins, () => this.api);
     this.tracer = new Tracer((m) => connection.console.log(m));
     this.api = {
       connection,
       index: this.index,
       resolver: this.resolver,
+      rules: this.rules,
       plugins: () => this.plugins,
       settings: () => this.rawSettings,
       workspaceRoots: () => this.workspaceFolders,
@@ -889,12 +903,18 @@ export class LspHost {
     const entry: FileEntry = { uri, parsed, layer: this.layerFor(uriToPath(uri)) };
     let base = reclassifyNoteDiagnostics(parsed.diagnostics, parsed);
     for (const pl of this.plugins) if (pl.transformDiagnostics) base = pl.transformDiagnostics(base, entry, this.api);
-    const diagnostics: Diagnostic[] = base.map((d) => toLspDiagnostic(d, this.source));
+    const diagnostics: Diagnostic[] = [];
+    /** Publica el diagnóstico, salvo que su regla esté apagada. */
+    const push = (d: ParseDiagnostic): void => {
+      const lsp = toLspDiagnostic(d, this.source, this.ruleContext);
+      if (lsp) diagnostics.push(lsp);
+    };
+    for (const d of base) push(d);
     lap('core');
     const text = doc.getText();
     const lines = splitLines(text);
     try {
-      for (const d of noteDiagnostics(entry, lines, this.settings.note, this.index)) diagnostics.push(toLspDiagnostic(d, this.source));
+      for (const d of noteDiagnostics(entry, lines, this.settings.note, this.index)) push(d);
     } catch (e) {
       this.connection.console.error(`NOTE: ${(e as Error).message}`);
     }
@@ -902,9 +922,7 @@ export class LspHost {
     const argChecks = { types: this.settings.argumentTypes, dodefaultArguments: this.settings.dodefaultArguments };
     if (argChecks.types || argChecks.dodefaultArguments) {
       try {
-        for (const d of argumentDiagnostics(uri, text, parsed, this.index, this.resolver, entry.layer, argChecks)) {
-          diagnostics.push(toLspDiagnostic(d, this.source));
-        }
+        for (const d of argumentDiagnostics(uri, text, parsed, this.index, this.resolver, entry.layer, argChecks)) push(d);
       } catch (e) {
         this.connection.console.error(`Argumentos: ${(e as Error).message}`);
       }
@@ -912,7 +930,7 @@ export class LspHost {
     }
     if (this.settings.undeclaredVariables) {
       try {
-        for (const d of undeclaredVariableDiagnostics(uri, text, parsed, this.api)) diagnostics.push(toLspDiagnostic(d, this.source));
+        for (const d of undeclaredVariableDiagnostics(uri, text, parsed, this.api)) push(d);
       } catch (e) {
         this.connection.console.error(`Variables: ${(e as Error).message}`);
       }
@@ -920,7 +938,7 @@ export class LspHost {
     }
     for (const pl of this.plugins) {
       try {
-        for (const d of pl.diagnose?.(entry, { text, lines }, this.api) ?? []) diagnostics.push(toLspDiagnostic(d, this.source));
+        for (const d of pl.diagnose?.(entry, { text, lines }, this.api) ?? []) push(d);
       } catch (e) {
         this.connection.console.error(`${pl.id}: ${(e as Error).message}`);
       }

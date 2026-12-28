@@ -32,7 +32,7 @@ Es la versión **genérica**: sirve para cualquier sistema VFP, no depende de ni
 | **Folding** | Pliega por estructura del lenguaje, no por indentación: clase, métodos (también los que no cierran con `endfunc`), `with`, `if` / `else`, `do case` con un tramo por `case`, `for` / `scan` / `do while`, `try` / `catch`, `text…endtext`, `#if…#endif` y los grupos de comentarios, incluido el bloque `NOTE` con sus continuaciones `;`. Un `endif` escrito en un string, en un comentario o dentro de un `TEXT` no cierra nada. Los archivos que el índice no parsea enteros siguen plegando por indentación. |
 | **Selection Range** (Shift+Alt+→) | Expande la selección por pasos: palabra → cadena `a.b.c` o grupo entre paréntesis → sentencia (la línea lógica, con sus continuaciones `;`) → cada bloque que la contiene → método → clase → archivo. |
 | **Semantic Tokens** | Colorea por significado encima de la gramática: clases, métodos, propiedades, variables, parámetros, procedimientos y constantes `#define`. Marca `declaration` en la definición y `deprecated` en lo que tenga `NOTE` `[Obsoleto]`. `_screen` y las globales con tipo conocido van como `defaultLibrary`. **Solo colorea lo que resuelve con certeza:** un miembro de receptor desconocido se deja sin color, porque un color afirma algo. Responde `/full`, `/range` (lo visible) y `/full/delta`. No colorea los archivos que el índice no parsea enteros (más grandes que `vfp.index.maxFileSizeKB` o que coincidan con `vfp.index.headersOnly`): ahí no tiene los símbolos, y queda el color de la gramática. |
-| **Diagnósticos** | **D1** `NOTE` huérfano (warning). **D2** comentario cuya última línea termina en `;` y se come la declaración siguiente (error, con *quick fix* "Quitar el ';' final"). Y las reglas de la convención `NOTE`, **N0** a **N6** (ver abajo). |
+| **Diagnósticos** | Doce reglas con código propio: sintaxis (**D2**), convención `NOTE` (**D1**, **N0**–**N6**), tipos (**T1**), herencia (**A1**) y variables (**L1**). Cada una tiene severidad, categoría y quick fix propios: ver [Reglas de diagnóstico](#reglas-de-diagnóstico). |
 | **Tipo de los argumentos** | `argTypeMismatch` avisa, **como información** (no como advertencia: son muchos y casi ninguno rompe algo hoy), cuando un argumento no coincide con el `AS` del parámetro: *"Tipo incorrecto: se esperaba Character y se recibió Numeric"*. Solo con tipos inequívocos (literales `"…"`, `'…'`, `[…]`, números, `.T.`/`.F.`, fechas `{^…}`, y variables o parámetros con `AS`) y llamadas resueltas sin heurística. Los numéricos son compatibles entre sí, `Date` con `DateTime` y `Character` con `String`/`Memo`/`Varchar`. `.NULL.` y los parámetros sin `AS` o `Variant` aceptan cualquier cosa; un parámetro de clase acepta cualquier objeto; un `AS` con un tipo desconocido no se valida. |
 | **`dodefault()` con argumentos de más** | **A1**, advertencia: un `dodefault( a, b, c )` que le pasa al método del padre más argumentos que los que recibe. Pasar de más da error en tiempo de ejecución; de menos es válido, porque los que faltan llegan como `.F.`. No avisa si el padre no se resuelve o se resuelve por heurística, ni si algún argumento usa una macro (`&`). Se apaga con `vfp.diagnostics.dodefaultArguments`. |
 | **Variable no declarada** | **L1**, información: un método que asigna a una variable que no declaró. En VFP eso no es un error —la variable se crea como `PRIVATE` y vive hasta que el método termina—, y por eso un nombre mal escrito no falla: crea otra variable. Se miran las asignaciones (`lcX = …`, `store … to lcX, lnY`, `for lnI = …`), solo dentro de métodos y procedimientos, y solo los nombres con la convención de VFP: alcance `l` (local) o `t` (parámetro) + letra de tipo + un corte en mayúscula, `_`, dígito o fin (`lcTexto`, `tnValor`, `laLista`; `total` y `theValue` no). No avisa por un miembro (`this.x`, `.x`, `obj.x`), en una línea con macro (`&`), ni en un archivo que nadie edita a mano (una clase VCX, uno leído solo por encabezados, o lo que un plugin marque como generado). Avisa una vez por nombre y método; el quick fix **Declarar `x` como local** agrega el nombre al `local` que ya haya, o escribe la línea después de `lparameters`. Se apaga con `vfp.diagnostics.undeclaredVariables`. |
@@ -63,18 +63,37 @@ function ObtenerLista( tcEntidad as String, tcAtributo as String ) as String
 
 ### Reglas
 
-La extensión valida la convención. Con la configuración por defecto **no exige nada** más que ASCII: cada
-equipo decide cuánto pedir.
+La extensión valida la convención con las reglas **N0** a **N6**, que están descriptas junto con las demás
+en [Reglas de diagnóstico](#reglas-de-diagnóstico). Con la configuración por defecto **no exige nada** más
+que ASCII: cada equipo decide cuánto pedir.
 
-| | Regla | Por defecto |
-|---|---|---|
-| **N0** | Lo marcado `[Obsoleto]` se muestra tachado en su declaración y en sus usos. | siempre |
-| **N1** | El `NOTE` empieza con una categoría de `vfp.note.categories`. | apagada (lista vacía) |
-| **N2** | Los parámetros de `Parametros:` coinciden con los de la firma, en los dos sentidos. | siempre |
-| **N3** | Hay `Retorna:` si el método declara un tipo de retorno, y no lo hay si declara `as Void`. | siempre |
-| **N4** | Un `NOTE` dentro del cuerpo de una función: `NOTE` se reserva para documentar declaraciones. | siempre |
-| **N5** | El `NOTE` no tiene caracteres fuera de ASCII. | encendida |
-| **N6** | Los métodos públicos de una clase con descendientes tienen `NOTE`. | apagada |
+## Reglas de diagnóstico
+
+Cada aviso lleva un código propio y estable. El código es un link: lleva a su fila de esta tabla. Todas las
+reglas están en un registro único (`src/core/features/rules.ts`), que es de donde salen la severidad, la
+categoría y el link; una distribución que use el núcleo como librería puede sumar las suyas por el gancho
+`register(api)` del plugin.
+
+Además del código, cada regla declara —con el vocabulario de Sonar, para poder exportar los avisos a una
+herramienta de calidad— un **tipo** (`bug`, `codeSmell` o `vulnerability`), uno o más **impactos**
+(`reliability`, `maintainability` o `security`, con nivel) y un **costo de remediación** en minutos.
+
+| Código | Regla | Severidad | Categoría | Qué detecta | Quick fix |
+|---|---|---|---|---|---|
+| <a id="d1"></a>**D1** | `NOTE` huérfano | warning | note | Un bloque `NOTE` que no documenta ninguna declaración: entre el bloque y la declaración hay algo que no es una línea en blanco, un separador `*---` ni una etiqueta `*-- @tag`. | — |
+| <a id="d2"></a>**D2** | Comentario terminado en `;` | **error** | sintaxis | La última línea de un comentario termina en `;`, así que VFP se come la declaración siguiente y **la función desaparece**. | Quitar el `;` final |
+| <a id="n0"></a>**N0** | Declaración marcada `[Obsoleto]` | hint | note | El `NOTE` empieza con `[Obsoleto]`: la declaración y sus usos se muestran tachados. | — |
+| <a id="n1"></a>**N1** | `NOTE` sin categoría válida | warning | note | El `NOTE` no empieza con una de las categorías de `vfp.note.categories`, o no tiene categoría. Apagada por defecto (la lista viene vacía). | Usar una de las categorías configuradas |
+| <a id="n2"></a>**N2** | `Parametros:` no coincide con la firma | warning | note | Hay parámetros de la firma sin documentar, o documentados y ausentes de la firma. | Agregar los que faltan a `Parametros:` |
+| <a id="n3"></a>**N3** | `Retorna:` incoherente con el tipo de retorno | information | note | Falta `Retorna:` en un método con tipo de retorno, o sobra en uno declarado `as Void`. | — |
+| <a id="n4"></a>**N4** | `NOTE` dentro del cuerpo | warning | note | Un `NOTE` en medio del cuerpo de una función: `NOTE` se reserva para documentar declaraciones. | — |
+| <a id="n5"></a>**N5** | Caracteres fuera de ASCII en el `NOTE` | information | note | Tildes, eñes o comillas tipográficas en el bloque. Se apaga con `vfp.note.checkAscii`. | — |
+| <a id="n6"></a>**N6** | Método público de una clase base sin `NOTE` | information | note | Un método público de una clase con descendientes no tiene `NOTE`. Apagada por defecto (`vfp.note.requireOnPublicMethods`). | Generar el `NOTE` desde la firma |
+| <a id="t1"></a>**T1** | Tipo de argumento distinto del `AS` del parámetro | information | tipos | Un argumento de tipo inequívoco que no coincide con el `AS` del parámetro, en una llamada resuelta sin heurística. Información y no advertencia: son muchos y casi ninguno rompe algo hoy. | — |
+| <a id="a1"></a>**A1** | Más argumentos que parámetros en `dodefault()` | warning | herencia | Un `dodefault( a, b, c )` que le pasa al método del padre más argumentos de los que recibe: eso da error en tiempo de ejecución. Se apaga con `vfp.diagnostics.dodefaultArguments`. | — |
+| <a id="l1"></a>**L1** | Variable no declarada | information | variables | Un método que asigna a una variable con convención de VFP (`lcTexto`, `tnValor`) que no declaró. Se apaga con `vfp.diagnostics.undeclaredVariables`. | Declarar la variable como `local` |
+
+El detalle de cada una —qué mira, qué no mira y por qué— está en [Funcionalidades](#funcionalidades).
 
 ## Configuración
 

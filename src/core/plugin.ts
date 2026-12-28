@@ -8,6 +8,7 @@ import type { CodeAction, CompletionItem, CompletionList, Connection, Diagnostic
 import { ParseDiagnostic, ParsedFile, Rng, VarDecl } from './model';
 import { ClassEntry, FileEntry, LayerInfo, MemberEntry, SymbolIndex } from './index/symbolIndex';
 import type { CursorContext, Resolver } from './features/resolve';
+import type { RuleRegistry } from './features/rules';
 import type { CompletionWord } from './features/completion';
 import type { Tracer } from './trace';
 
@@ -68,6 +69,11 @@ export interface HostApi {
   connection: Connection;
   index: SymbolIndex;
   resolver: Resolver;
+  /**
+   * Las reglas de diagnóstico de este host. Un plugin registra las suyas en `register()`:
+   * `api.rules.register(...MIS_REGLAS)`. De ahí salen la severidad y el link a la documentación.
+   */
+  rules: RuleRegistry;
   /** Los plugins cargados, para que un feature del núcleo consulte sus ganchos. */
   plugins(): VfpPlugin[];
   /** Configuración completa recibida del cliente (todas las secciones pedidas). */

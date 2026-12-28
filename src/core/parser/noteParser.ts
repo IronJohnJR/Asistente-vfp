@@ -166,7 +166,6 @@ export function extractNoteBlocks(scanned: ScannedLine[]): { blocks: NoteBlock[]
       const isDecl = isDeclarationLine(scanned[swallowed].text);
       diagnostics.push({
         code: 'D2',
-        severity: 'error',
         message: isDecl
           ? `Comentario terminado en ';': VFP toma la declaración de la línea ${swallowed + 1} como parte del comentario y la descarta en silencio.`
           : `Comentario terminado en ';': VFP toma la línea ${swallowed + 1} como parte del comentario y no la ejecuta.`,

@@ -12,7 +12,7 @@ import { buildCursorContext, CursorContext, findEnclosingCall, Resolver } from '
 import { symbolName } from './diagnostics';
 
 /** Códigos de los diagnósticos (para filtrarlos o desactivarlos). */
-export const ARG_TYPE_MISMATCH = 'argTypeMismatch';
+export const ARG_TYPE_MISMATCH = 'T1';
 export const DODEFAULT_ARITY = 'A1';
 
 /** Qué se revisa al recorrer las llamadas. Cada chequeo tiene su setting. */
@@ -174,7 +174,6 @@ function dodefaultArity(ll: LogicalLine, parts: { start: number; end: number }[]
   const owner = parent.owner?.decl.name ?? parent.decl.className;
   out.push({
     range: { start: toPosition(ll, start), end: toPosition(ll, end) },
-    severity: 'warning',
     code: DODEFAULT_ARITY,
     message: `Más argumentos que parámetros: ${owner ? `${owner}.` : ''}${parent.decl.name} recibe ${recibe} y se le pasan ${pasados}.`,
   });
@@ -224,9 +223,6 @@ function checkLine(
       if (!expected || arg.type.group === expected) return;
       out.push({
         range: { start: toPosition(ll, arg.start), end: toPosition(ll, arg.end) },
-        // Información, no advertencia: son 71 avisos en un sistema real y casi ninguno rompe algo
-        // hoy. Hasta que la severidad sea configurable, el aviso no tiene que tapar los errores.
-        severity: 'info',
         code: ARG_TYPE_MISMATCH,
         message: `Tipo incorrecto: el parámetro ${param.name} de ${symbolName(candidates[0].decl)} se declaró ${param.type} y recibe ${arg.type.label}.`,
       });

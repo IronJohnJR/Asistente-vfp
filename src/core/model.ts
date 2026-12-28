@@ -122,7 +122,11 @@ export type DiagnosticCode = 'D1' | 'D2';
 
 export interface ParseDiagnostic {
   code: string;
-  severity: 'error' | 'warning' | 'info' | 'hint';
+  /**
+   * Severidad de esta ocurrencia. Lo normal es no ponerla: la pone el registro de reglas (P3.1), que
+   * es donde se configura. Solo tiene sentido acá si una regla necesita graduar un caso puntual.
+   */
+  severity?: 'error' | 'warning' | 'information' | 'hint';
   message: string;
   range: Rng;
   /** Datos para quick fixes. */

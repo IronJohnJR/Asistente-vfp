@@ -32,7 +32,7 @@ Es la versión **genérica**: sirve para cualquier sistema VFP, no depende de ni
 | **Folding** | Pliega por estructura del lenguaje, no por indentación: clase, métodos (también los que no cierran con `endfunc`), `with`, `if` / `else`, `do case` con un tramo por `case`, `for` / `scan` / `do while`, `try` / `catch`, `text…endtext`, `#if…#endif` y los grupos de comentarios, incluido el bloque `NOTE` con sus continuaciones `;`. Un `endif` escrito en un string, en un comentario o dentro de un `TEXT` no cierra nada. Los archivos que el índice no parsea enteros siguen plegando por indentación. |
 | **Selection Range** (Shift+Alt+→) | Expande la selección por pasos: palabra → cadena `a.b.c` o grupo entre paréntesis → sentencia (la línea lógica, con sus continuaciones `;`) → cada bloque que la contiene → método → clase → archivo. |
 | **Semantic Tokens** | Colorea por significado encima de la gramática: clases, métodos, propiedades, variables, parámetros, procedimientos y constantes `#define`. Marca `declaration` en la definición y `deprecated` en lo que tenga `NOTE` `[Obsoleto]`. `_screen` y las globales con tipo conocido van como `defaultLibrary`. **Solo colorea lo que resuelve con certeza:** un miembro de receptor desconocido se deja sin color, porque un color afirma algo. Responde `/full`, `/range` (lo visible) y `/full/delta`. No colorea los archivos que el índice no parsea enteros (más grandes que `vfp.index.maxFileSizeKB` o que coincidan con `vfp.index.headersOnly`): ahí no tiene los símbolos, y queda el color de la gramática. |
-| **Diagnósticos** | Quince reglas con código propio: sintaxis (**D2**, **S1**), convención `NOTE` (**D1**, **N0**–**N7**), tipos (**T1**), herencia (**A1**) y variables (**L1**, **L2**). Cada una tiene severidad, categoría y quick fix propios: ver [Reglas de diagnóstico](#reglas-de-diagnóstico). |
+| **Diagnósticos** | Quince reglas con código propio: sintaxis (**D2**, **S1**), convención `NOTE` (**D1**, **N0**–**N7**), tipos (**T1**), herencia (**A1**) y variables (**L1**, **L2**). Cada una tiene severidad, categoría y quick fix propios: ver [Reglas de diagnóstico](#reglas-de-diagnóstico). Se calculan en los archivos abiertos y, a pedido, en todo el workspace: ver [Analizar el workspace](#analizar-el-workspace). |
 | **Tipo de los argumentos** | `argTypeMismatch` avisa, **como información** (no como advertencia: son muchos y casi ninguno rompe algo hoy), cuando un argumento no coincide con el `AS` del parámetro: *"Tipo incorrecto: se esperaba Character y se recibió Numeric"*. Solo con tipos inequívocos (literales `"…"`, `'…'`, `[…]`, números, `.T.`/`.F.`, fechas `{^…}`, y variables o parámetros con `AS`) y llamadas resueltas sin heurística. Los numéricos son compatibles entre sí, `Date` con `DateTime` y `Character` con `String`/`Memo`/`Varchar`. `.NULL.` y los parámetros sin `AS` o `Variant` aceptan cualquier cosa; un parámetro de clase acepta cualquier objeto; un `AS` con un tipo desconocido no se valida. |
 | **`dodefault()` con argumentos de más** | **A1**, advertencia: un `dodefault( a, b, c )` que le pasa al método del padre más argumentos que los que recibe. Pasar de más da error en tiempo de ejecución; de menos es válido, porque los que faltan llegan como `.F.`. No avisa si el padre no se resuelve o se resuelve por heurística, ni si algún argumento usa una macro (`&`). Se apaga con `vfp.diagnostics.dodefaultArguments`. |
 | **Variable no declarada** | **L1**, información: un método que asigna a una variable que no declaró. En VFP eso no es un error —la variable se crea como `PRIVATE` y vive hasta que el método termina—, y por eso un nombre mal escrito no falla: crea otra variable. Se miran las asignaciones (`lcX = …`, `store … to lcX, lnY`, `for lnI = …`), solo dentro de métodos y procedimientos, y solo los nombres con la convención de VFP: alcance `l` (local) o `t` (parámetro) + letra de tipo + un corte en mayúscula, `_`, dígito o fin (`lcTexto`, `tnValor`, `laLista`; `total` y `theValue` no). No avisa por un miembro (`this.x`, `.x`, `obj.x`), en una línea con macro (`&`), ni en un archivo que nadie edita a mano (una clase VCX, uno leído solo por encabezados, o lo que un plugin marque como generado). Avisa una vez por nombre y método; el quick fix **Declarar `x` como local** agrega el nombre al `local` que ya haya, o escribe la línea después de `lparameters`. Se apaga con `vfp.diagnostics.undeclaredVariables`. |
@@ -192,6 +192,32 @@ versionados, y no en la configuración de cada uno, para que todos vean los mism
 Comando: **Asistente VFP: Reindexar workspace**.
 
 Los `.prg` se leen siempre como **Windows-1252**. El índice se guarda en una cache en el storage del workspace (carpeta `index-cache`, partida en 32 archivos; cada `.prg` se valida por fecha y tamaño). La primera indexación de un repo grande tarda decenas de segundos; las siguientes leen la cache y solo reparsean los archivos que cambiaron (en un workspace de ~17.000 archivos, pocos segundos). Si la cache no se puede guardar, el error queda en el panel de salida del servidor.
+
+### Analizar el workspace
+
+Los diagnósticos se calculan en los archivos **abiertos**: un problema en un archivo que nadie abrió no
+aparece en el panel. El análisis a pedido los calcula para todo el proyecto **sin abrir los archivos**,
+con las mismas reglas, severidades y supresiones que en el editor.
+
+Comando: **Asistente VFP: Analizar workspace**, y **Asistente VFP: Limpiar diagnósticos del workspace**
+para borrar lo que publicó.
+
+- **Qué entra:** los `.prg` de las carpetas indexadas como **fuente**. Quedan afuera los repos
+  consumidores (`vfp.downstreamRoots`), las clases VCX, los archivos leídos solo por encabezados y todo
+  lo que un plugin marque de solo lectura (generados, mocks, stubs). Lo que no se pudo leer se cuenta
+  aparte, como *salteado*.
+- **Progreso cancelable:** el cliente muestra el avance en archivos y puede cortarlo; lo ya publicado
+  queda, el resto no se analiza.
+- **Archivos abiertos:** los maneja el recálculo en vivo, así que el análisis no los vuelve a publicar.
+  Al **cerrar** uno, recupera lo que dijo el análisis en lugar de quedar en blanco.
+- **Reindexar** borra lo publicado: los símbolos cambian y los avisos con ellos.
+- **Rendimiento:** es trabajo a pedido, fuera del presupuesto de lo que pasa al escribir. Toma del orden
+  de **15 ms por archivo**; la duración total queda en el panel de salida con `vfp.trace: "timing"`
+  (`[timing] analyze …`) y también la devuelve el comando.
+
+Para una distribución: las requests son `<prefijo>/analyze` —acepta `{ workDoneToken }` y el token de
+cancelación de LSP, y devuelve `{ files, diagnostics, skipped, ms, cancelled }`— y
+`<prefijo>/clearDiagnostics`, que devuelve `{ files }`.
 
 ## Convivencia
 

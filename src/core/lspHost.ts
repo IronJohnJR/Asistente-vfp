@@ -5,7 +5,15 @@
  * Copyright (c) 2026 Juan Rossano. */
 
 import * as path from 'path';
-import { ErrorCodes, ResponseError, type Connection, type InitializeResult, type ServerCapabilities } from 'vscode-languageserver';
+import {
+  ErrorCodes,
+  ResponseError,
+  type CancellationToken,
+  type Connection,
+  type InitializeResult,
+  type ProgressToken,
+  type ServerCapabilities,
+} from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { CodeAction, Diagnostic } from 'vscode-languageserver-types';
 import { ParseDiagnostic, ParsedFile } from './model';
@@ -34,7 +42,7 @@ import { incomingCalls, outgoingCalls, prepareCallHierarchy } from './features/c
 import { inlayHints } from './features/inlayHints';
 import { codeLenses, SHOW_LOCATIONS_COMMAND } from './features/codeLens';
 import { foldingRanges } from './features/folding';
-import { prepareRename, renameEdits, renameWarning, RenameError } from './features/rename';
+import { prepareRename, readOnlyReason, renameEdits, renameWarning, RenameError } from './features/rename';
 import { selectionRanges } from './features/selectionRange';
 import { nativeSignature } from './data/nativeFunctions';
 import { completion, resolveCompletionItem } from './features/completion';
@@ -101,6 +109,25 @@ export interface HostOptions {
 /** El README del núcleo. Una distribución que lo incluya pasa el suyo en `docBaseUrl`. */
 const DEFAULT_DOC_URL = 'https://github.com/IronJohnJR/Asistente-vfp/blob/main/README.md';
 
+/** Lo que devuelve «Analizar workspace». */
+export interface AnalyzeResult {
+  files: number;
+  diagnostics: number;
+  /** Los que el índice no parsea enteros, o que no se pudieron leer. */
+  skipped: number;
+  ms: number;
+  /** El usuario lo cortó: lo ya publicado queda, el resto no se analizó. */
+  cancelled: boolean;
+}
+
+/** Lo que el cliente manda en `<prefijo>/analyze` para ver el avance y poder cortarlo. */
+export interface AnalyzeOptions {
+  /** Token de progreso creado por el cliente; sin él no se informa avance. */
+  workDoneToken?: ProgressToken;
+  /** Token de cancelación de la request. */
+  token?: CancellationToken;
+}
+
 export const WORKSPACE_LAYER: LayerInfo = { id: 'workspace', label: 'Workspace', priority: 0, role: 'source', quality: 'fuente' };
 
 /**
@@ -162,6 +189,12 @@ export class LspHost {
   private readonly ruleContext: RuleContext;
   /** Prefijos de las directivas de supresión; el primero es el que escribe el quick fix. */
   private readonly suppressPrefixes: string[];
+  /**
+   * Lo que publicó «Analizar workspace» (P3.5), por archivo. Se guarda para poder devolverlo cuando
+   * alguien abre uno de esos archivos y lo cierra: sin esto, cerrar un archivo le vacía los avisos y
+   * el panel va perdiendo filas sin que nadie lo haya pedido.
+   */
+  private readonly analyzed = new Map<string, Diagnostic[]>();
   private documents = new Map<string, TextDocument>();
   private parsedByVersion = new Map<string, { version: number; parsed: ParsedFile }>();
   /** Último resultado de `semanticTokens/full` por documento, para responder `/full/delta`. */
@@ -312,7 +345,8 @@ export class LspHost {
       this.documents.delete(uri);
       this.tokensByUri.delete(uri);
       this.parsedByVersion.delete(uri);
-      c.sendDiagnostics({ uri: p.textDocument.uri, diagnostics: [] });
+      // Si el workspace está analizado, el archivo conserva lo que dijo el análisis.
+      c.sendDiagnostics({ uri: p.textDocument.uri, diagnostics: this.analyzed.get(normalizeUri(p.textDocument.uri)) ?? [] });
       if (uri.startsWith('file:')) await this.refreshFromDisk(uri);
     });
     c.onDidChangeWatchedFiles(async (p) => {
@@ -553,6 +587,10 @@ export class LspHost {
       await this.reindex();
       return { files: this.index.fileCount };
     });
+    c.onRequest(`${this.prefix}/analyze`, (params: { workDoneToken?: ProgressToken } | undefined, token: CancellationToken) =>
+      this.analyzeWorkspace({ workDoneToken: params?.workDoneToken, token }),
+    );
+    c.onRequest(`${this.prefix}/clearDiagnostics`, () => ({ files: this.clearAnalysis() }));
     c.onRequest(`${this.prefix}/status`, () => ({
       files: this.index.fileCount,
       classes: this.index.classNames().length,
@@ -696,6 +734,8 @@ export class LspHost {
   }
 
   async reindex(): Promise<void> {
+    // Lo que publicó el análisis quedó viejo: los símbolos cambian y los avisos con ellos.
+    this.clearAnalysis();
     const generation = ++this.indexGeneration;
     const run = async (): Promise<void> => {
       const startedAll = Date.now();
@@ -895,14 +935,97 @@ export class LspHost {
     return this.index.getFile(normalizeUri(uri));
   }
 
+  /**
+   * **Analizar workspace** (P3.5): calcula los diagnósticos de todas las fuentes del índice y los
+   * publica sin abrir los archivos, para ver el estado de un sistema entero en el panel de problemas.
+   *
+   * Qué entra lo deciden dos cosas que ya existen y que el núcleo no tiene que saber nombrar: la capa
+   * del archivo —solo las de `role: 'source'`— y el gancho `readOnly` del plugin, que es el que sabe
+   * cuáles son los generados, los mocks y los stubs. Los que el índice no parsea enteros se saltean:
+   * no se les puede calcular todo, y parsearlos acá multiplicaría el tiempo y la memoria.
+   */
+  async analyzeWorkspace(options: AnalyzeOptions = {}): Promise<AnalyzeResult> {
+    const t0 = Date.now();
+    const candidatos = [...this.index.allFiles()].filter(
+      (f) => f.uri.startsWith('file:') && f.layer.role === 'source' && !readOnlyReason(f.uri, this.api),
+    );
+    // El cliente ya creó la barra y la muestra cancelable: acá solo se le informa el avance. Sin token
+    // (headless, tests) `attachWorkDoneProgress` devuelve un informador que no hace nada.
+    const progress = this.connection.window.attachWorkDoneProgress(options.workDoneToken);
+    progress.begin('Analizando el workspace…', 0, `0/${candidatos.length} archivos`, true);
+    let archivos = 0;
+    let avisos = 0;
+    let saltados = 0;
+    let cortado = false;
+    try {
+      for (let i = 0; i < candidatos.length; i++) {
+        const f = candidatos[i];
+        if (i % 25 === 0) {
+          if (options.token?.isCancellationRequested) {
+            cortado = true;
+            break;
+          }
+          progress.report(Math.round((i / Math.max(candidatos.length, 1)) * 100), `${i}/${candidatos.length} archivos`);
+          // Cede el hilo: un análisis de miles de archivos no puede dejar al servidor sin responder.
+          await new Promise((r) => setImmediate(r));
+        }
+        let diagnostics: Diagnostic[];
+        try {
+          const text = await this.getText(f.uri);
+          if (text === undefined || this.sinModeloCompleto(f.uri, text)) {
+            saltados++;
+            continue;
+          }
+          diagnostics = this.computeDiagnostics(f.uri, text, f.parsed);
+        } catch (e) {
+          this.connection.console.error(`Analizar ${path.basename(uriToPath(f.uri))}: ${(e as Error).message}`);
+          saltados++;
+          continue;
+        }
+        archivos++;
+        avisos += diagnostics.length;
+        // Los abiertos los maneja el recálculo en vivo; acá solo se guarda para cuando se cierren.
+        this.analyzed.set(f.uri, diagnostics);
+        if (!this.documents.has(f.uri)) this.connection.sendDiagnostics({ uri: f.uri, diagnostics });
+      }
+    } finally {
+      progress.done();
+    }
+    const ms = Date.now() - t0;
+    this.tracer.log(
+      `analyze ${formatMs(ms)} ms — ${archivos} archivos, ${avisos} avisos, ${saltados} salteados${cortado ? ', cortado' : ''}`,
+    );
+    return { files: archivos, diagnostics: avisos, skipped: saltados, ms, cancelled: cortado };
+  }
+
+  /** **Limpiar diagnósticos del workspace**: borra lo que publicó el análisis. */
+  clearAnalysis(): number {
+    const n = this.analyzed.size;
+    for (const uri of this.analyzed.keys()) {
+      // Un archivo abierto conserva los suyos: los recalcula el servidor en cada edición.
+      if (!this.documents.has(uri)) this.connection.sendDiagnostics({ uri, diagnostics: [] });
+    }
+    this.analyzed.clear();
+    return n;
+  }
+
   private publishDiagnostics(uri: string): void {
     const doc = this.documents.get(uri);
     if (!doc) return;
+    const parsed = this.parsedFor(uri, true);
+    if (!parsed) return;
+    const diagnostics = this.computeDiagnostics(uri, doc.getText(), parsed);
+    this.connection.sendDiagnostics({ uri: doc.uri, version: doc.version, diagnostics });
+  }
+
+  /**
+   * Todos los diagnósticos de un archivo. Lo usan el recálculo al editar y el análisis del workspace
+   * (P3.5): los dos tienen que dar lo mismo, así que hay un solo lugar donde se calculan.
+   */
+  private computeDiagnostics(uri: string, text: string, parsed: ParsedFile): Diagnostic[] {
     const timing = this.tracer.timing;
     // Con la traza apagada no se toma ningún tiempo.
     const t0 = timing ? this.tracer.now() : 0;
-    const parsed = this.parsedFor(uri, true);
-    if (!parsed) return;
     const tramos: string[] = [];
     let mark = t0;
     const lap = (name: string): void => {
@@ -916,7 +1039,6 @@ export class LspHost {
     let base = reclassifyNoteDiagnostics(parsed.diagnostics, parsed);
     for (const pl of this.plugins) if (pl.transformDiagnostics) base = pl.transformDiagnostics(base, entry, this.api);
     const diagnostics: Diagnostic[] = [];
-    const text = doc.getText();
     const lines = splitLines(text);
     // Las directivas del archivo (P3.3), una sola vez: después se consultan por diagnóstico.
     const callados = suppressionsOf(lines, this.suppressPrefixes, this.rules);
@@ -977,12 +1099,12 @@ export class LspHost {
       }
       lap(pl.id);
     }
-    this.connection.sendDiagnostics({ uri: doc.uri, version: doc.version, diagnostics });
     if (timing) {
       this.tracer.log(
         `diagnostics ${formatMs(this.tracer.since(t0))} ms ${path.basename(uriToPath(uri))} — ${tramos.join(', ')} · ${diagnostics.length} avisos`,
       );
     }
+    return diagnostics;
   }
 }
 

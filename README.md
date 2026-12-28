@@ -79,6 +79,10 @@ Además del código, cada regla declara —con el vocabulario de Sonar, para pod
 herramienta de calidad— un **tipo** (`bug`, `codeSmell` o `vulnerability`), uno o más **impactos**
 (`reliability`, `maintainability` o `security`, con nivel) y un **costo de remediación** en minutos.
 
+Los tres campos son obligatorios: una regla sin ellos no se registra, y un test compara el registro con el
+esquema de `vfp.diagnostics.rules` del `package.json` y con esta tabla —códigos, alias, títulos,
+severidades y anclas—, así que una regla nueva no puede quedar sin documentar.
+
 | Código | Regla | Severidad | Categoría | Qué detecta | Quick fix |
 |---|---|---|---|---|---|
 | <a id="d1"></a>**D1** | `NOTE` huérfano | warning | note | Un bloque `NOTE` que no documenta ninguna declaración: entre el bloque y la declaración hay algo que no es una línea en blanco, un separador `*---` ni una etiqueta `*-- @tag`. | — |

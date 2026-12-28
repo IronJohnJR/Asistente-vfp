@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { CORE_RULES, RuleRegistry, type RuleDef } from '../src/core/features/rules';
+import * as fs from 'fs';
+import * as path from 'path';
+import { CORE_RULES, RuleRegistry, ruleDocsProblems, type RuleDef } from '../src/core/features/rules';
 import { toLspDiagnostic } from '../src/core/features/diagnostics';
 import type { ParseDiagnostic } from '../src/core/model';
 
@@ -172,5 +174,78 @@ describe('P3.2: severidad por regla', () => {
     expect(toLspDiagnostic(d('T1'), 'vfp', { rules })!.severity).toBe(1);
     // Y la severidad escrita en el diagnóstico sigue ganando: es para graduar un caso puntual.
     expect(toLspDiagnostic({ ...d('L1'), severity: 'warning' }, 'vfp', { rules })!.severity).toBe(2);
+  });
+});
+
+/**
+ * P3.7: el registro, el `package.json` y el README dicen lo mismo. Una regla nueva que no se declare
+ * en los tres lugares rompe acá; el detalle de qué falta sale en el mensaje.
+ */
+describe('P3.7: registro, package.json y README', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  const conf = Array.isArray(pkg.contributes.configuration) ? pkg.contributes.configuration[0] : pkg.contributes.configuration;
+  const schema = conf.properties['vfp.diagnostics.rules'];
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+  // Configurado sin nada: así quedan las severidades que ve quien no toca ningún setting, que es
+  // lo que el esquema anuncia (con un booleano viejo apagado de fábrica, la regla nace en `off`).
+  const registro = new RuleRegistry(CORE_RULES);
+  registro.configure({});
+
+  it('las dieciséis reglas del núcleo coinciden en los tres lugares', () => {
+    expect(ruleDocsProblems(CORE_RULES, { schema, readme, severityOf: (c) => registro.severityOf(c) })).toEqual([]);
+  });
+
+  it('una regla que no está documentada rompe el test', () => {
+    const nueva = regla('X9', { title: 'Inventada', docAnchor: 'x9' });
+    const problemas = ruleDocsProblems([...CORE_RULES, nueva], { schema, readme });
+    expect(problemas).toContain('X9 no está en el esquema de `diagnostics.rules`');
+    expect(problemas).toContain('X9 no tiene fila en la tabla de reglas del README');
+  });
+
+  it('una severidad o una categoría que no coinciden rompen el test', () => {
+    const t1 = CORE_RULES.find((r) => r.code === 'T1')!;
+    const cambiada = { ...t1, defaultSeverity: 'error' as const, category: 'variables' as const };
+    const otras = CORE_RULES.filter((r) => r.code !== 'T1');
+    const problemas = ruleDocsProblems([...otras, cambiada], { schema, readme });
+    expect(problemas).toContain('T1: el README dice severidad "information" y la regla dice "error"');
+    expect(problemas).toContain('T1: el README dice categoría "tipos" y la regla dice "variables"');
+    expect(problemas).toContain('T1: el esquema no dice que por defecto es `error`');
+  });
+
+  it('el ancla del README es la que apunta el link del aviso', () => {
+    const l1 = CORE_RULES.find((r) => r.code === 'L1')!;
+    const movida = { ...l1, docAnchor: 'otra-ancla' };
+    const problemas = ruleDocsProblems([...CORE_RULES.filter((r) => r.code !== 'L1'), movida], { readme });
+    expect(problemas).toContain('L1: el ancla del README es "l1" y la regla dice "otra-ancla"');
+  });
+
+  it('el README no puede documentar una regla que no existe, ni el esquema declararla', () => {
+    const sinT2 = CORE_RULES.filter((r) => r.code !== 'T2');
+    const problemas = ruleDocsProblems(sinT2, { schema, readme });
+    expect(problemas).toContain('el esquema declara "T2", que no está en el registro');
+    expect(problemas).toContain('el README documenta "T2", que no está en el registro');
+  });
+
+  it('el alias viejo sigue declarado y marcado como obsoleto', () => {
+    expect(schema.properties.argTypeMismatch.markdownDeprecationMessage).toContain('T1');
+    const sinAlias = { ...schema, properties: { ...schema.properties } };
+    delete sinAlias.properties.argTypeMismatch;
+    expect(ruleDocsProblems(CORE_RULES, { schema: sinAlias })).toContain('T1: el alias "argTypeMismatch" no está en el esquema');
+  });
+
+  it('registrar una regla sin clasificar es un error, no un aviso', () => {
+    const r = new RuleRegistry();
+    expect(() => r.register(regla('X1', { impacts: [] }))).toThrow(/no dice a qué calidad de software afecta/);
+    expect(() => r.register(regla('X2', { remediation: 7 }))).toThrow(/escala de Sonar/);
+    expect(() => r.register(regla('X3', { type: 'inventado' as never }))).toThrow(/tipo que no existe/);
+    expect(() => r.register(regla('X4', { impacts: [{ quality: 'velocidad' as never, level: 'low' }] }))).toThrow(/calidad que no existe/);
+    expect(() => r.register(regla('X5', { impacts: [{ quality: 'security', level: 'altísimo' as never }] }))).toThrow(/nivel de impacto que no existe/);
+    expect(() => r.register(regla('X6', { title: '' }))).toThrow(/no tiene título/);
+    expect(() => r.register(regla('X7', { docAnchor: '' }))).toThrow(/no tiene ancla/);
+    expect(() => r.register(regla('X8', { defaultSeverity: 'grave' as never }))).toThrow(/severidad que no existe/);
+    // Y dos reglas no pueden compartir el ancla: el link del aviso llevaría a la fila equivocada.
+    expect(() => r.register(regla('X9'), regla('Y9', { docAnchor: 'x9' }))).toThrow(/Ancla duplicada/);
+    // Ninguna de las inválidas quedó registrada.
+    expect(r.all()).toEqual([]);
   });
 });

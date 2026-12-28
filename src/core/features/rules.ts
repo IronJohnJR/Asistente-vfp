@@ -105,6 +105,36 @@ export function settingAt<T>(raw: Record<string, unknown> | undefined, key: stri
  * Las reglas de un host. Es por host y no global: los tests levantan varios, y un registro compartido
  * rechazaría el segundo registro del mismo plugin.
  */
+/** Escala de remediación de Sonar, en minutos. Una regla nueva elige uno de estos valores. */
+export const REMEDIATION_SCALE: readonly number[] = [5, 10, 20, 60, 180, 480];
+
+const TYPES: readonly RuleType[] = ['bug', 'codeSmell', 'vulnerability'];
+const QUALITIES: readonly SoftwareQuality[] = ['reliability', 'maintainability', 'security'];
+const LEVELS: readonly ImpactLevel[] = ['blocker', 'high', 'medium', 'low', 'info'];
+
+/**
+ * Qué le falta a una definición para ser una regla, o undefined si está completa. Una regla sin
+ * impacto, sin costo de remediación o sin ancla no se puede clasificar ni documentar: se rechaza al
+ * registrarla, que es cuando el error es barato, y no cuando alguien busca su fila en el README.
+ */
+function incompleta(def: RuleDef): string | undefined {
+  const falta = (que: string): string => `${def.code || '(sin código)'} ${que}`;
+  if (!def.code?.trim()) return 'una regla sin código';
+  if (!def.title?.trim()) return falta('no tiene título');
+  if (!def.docAnchor?.trim()) return falta('no tiene ancla de documentación');
+  if (!RULE_SEVERITIES.includes(def.defaultSeverity)) return falta(`tiene una severidad que no existe: "${def.defaultSeverity}"`);
+  if (!TYPES.includes(def.type)) return falta(`tiene un tipo que no existe: "${def.type}"`);
+  if (!def.impacts?.length) return falta('no dice a qué calidad de software afecta (impacts)');
+  for (const i of def.impacts) {
+    if (!QUALITIES.includes(i.quality)) return falta(`tiene una calidad que no existe: "${i.quality}"`);
+    if (!LEVELS.includes(i.level)) return falta(`tiene un nivel de impacto que no existe: "${i.level}"`);
+  }
+  if (!REMEDIATION_SCALE.includes(def.remediation)) {
+    return falta(`tiene un costo de remediación fuera de la escala de Sonar: ${def.remediation}`);
+  }
+  return undefined;
+}
+
 export class RuleRegistry {
   private readonly byCode = new Map<string, RuleDef>();
   /** Severidad configurada, por código canónico. Lo que no está acá usa `defaultSeverity`. */
@@ -119,18 +149,28 @@ export class RuleRegistry {
   }
 
   /**
-   * Suma reglas. Un código o un alias repetido es un error de programación, no una condición de runtime.
-   * Primero valida todo y después inserta: si una regla choca, no queda media registrada.
+   * Suma reglas. Una regla incompleta, o un código, un alias o un ancla repetidos, son errores de
+   * programación, no condiciones de runtime. Primero valida todo y después inserta: si una regla
+   * choca, no queda media registrada.
    */
   register(...defs: RuleDef[]): void {
     const nuevas = new Map<string, RuleDef>();
+    const anclas = new Map<string, RuleDef>();
+    for (const d of this.byCode.values()) anclas.set(d.docAnchor, d);
     for (const def of defs) {
+      const falta = incompleta(def);
+      if (falta) throw new Error(`Regla inválida: ${falta}.`);
       for (const key of [def.code, ...(def.aliases ?? [])]) {
         const clave = key.toLowerCase();
         const previo = this.byCode.get(clave) ?? nuevas.get(clave);
         if (previo) throw new Error(`Regla duplicada: "${key}" ya está registrada por ${previo.code}.`);
         nuevas.set(clave, def);
       }
+      const mismaAncla = anclas.get(def.docAnchor);
+      if (mismaAncla && mismaAncla !== def) {
+        throw new Error(`Ancla duplicada: "${def.docAnchor}" ya es la de ${mismaAncla.code}.`);
+      }
+      anclas.set(def.docAnchor, def);
     }
     for (const [clave, def] of nuevas) this.byCode.set(clave, def);
   }
@@ -237,6 +277,92 @@ export class RuleRegistry {
 
 const mantenibilidad = (level: ImpactLevel): RuleImpact[] => [{ quality: 'maintainability', level }];
 const confiabilidad = (level: ImpactLevel): RuleImpact[] => [{ quality: 'reliability', level }];
+
+/** Lo que una distribución publica de sus reglas, para contrastarlo con el registro. */
+export interface PublishedRuleDocs {
+  /** El esquema de `<prefijo>.diagnostics.rules` del `package.json`, tal cual está. */
+  schema?: unknown;
+  /** El README que lleva la tabla «Reglas de diagnóstico». */
+  readme?: string;
+  /** Severidad efectiva en esta distribución; sin ella se usa la del `RuleDef`. */
+  severityOf?: (code: string) => RuleSeverity | undefined;
+}
+
+/** Una fila de la tabla del README: `| <a id="d1"></a>**D1** | regla | severidad | categoría | … |`. */
+const FILA_RE = /^\|\s*<a id="([^"]+)"><\/a>\s*\*\*([A-Za-z_]\w*)\*\*\s*\|([^|]*)\|([^|]*)\|([^|]*)\|/gm;
+const celda = (s: string): string => s.replace(/\*/g, '').trim();
+
+/**
+ * **P3.7**: qué no coincide entre el registro de reglas y lo que la distribución publica —el esquema de
+ * `<prefijo>.diagnostics.rules` en su `package.json` y la tabla de reglas de su README—. Devuelve una
+ * línea por problema, vacío si está todo bien. Es genérico: lo usan el núcleo y cualquier distribución
+ * que sume reglas propias, cada uno con su `package.json` y su README.
+ *
+ * Qué compara:
+ * - el esquema nombra exactamente los códigos y los alias registrados, ni uno más ni uno menos;
+ * - la descripción de cada entrada lleva el título de la regla y su severidad **efectiva** (la que el
+ *   usuario ve si no configura nada, que con un booleano viejo apagado es `off`);
+ * - el README tiene una fila por regla, con su ancla —la que `codeDescription.href` apunta—, su
+ *   severidad **por defecto** y su categoría;
+ * - el README no documenta reglas que no existen.
+ */
+export function ruleDocsProblems(rules: readonly RuleDef[], docs: PublishedRuleDocs): string[] {
+  const problemas: string[] = [];
+  const efectiva = (r: RuleDef): RuleSeverity => docs.severityOf?.(r.code) ?? r.defaultSeverity;
+
+  if (docs.schema !== undefined) {
+    const props = (docs.schema as { properties?: Record<string, { markdownDescription?: string; markdownDeprecationMessage?: string }> })?.properties;
+    if (!props) {
+      problemas.push('el esquema de `diagnostics.rules` no tiene `properties`');
+    } else {
+      const esperados = new Set(rules.flatMap((r) => [r.code, ...(r.aliases ?? [])]));
+      for (const k of Object.keys(props)) {
+        if (!esperados.has(k)) problemas.push(`el esquema declara "${k}", que no está en el registro`);
+      }
+      for (const r of rules) {
+        const entrada = props[r.code];
+        if (!entrada) {
+          problemas.push(`${r.code} no está en el esquema de \`diagnostics.rules\``);
+        } else {
+          const desc = entrada.markdownDescription ?? '';
+          if (!desc.includes(`**${r.title}**`)) problemas.push(`${r.code}: el esquema no dice el título "${r.title}"`);
+          if (!desc.includes(`Por defecto: \`${efectiva(r)}\``)) {
+            problemas.push(`${r.code}: el esquema no dice que por defecto es \`${efectiva(r)}\``);
+          }
+        }
+        for (const alias of r.aliases ?? []) {
+          if (!props[alias]) problemas.push(`${r.code}: el alias "${alias}" no está en el esquema`);
+          else if (!props[alias].markdownDeprecationMessage) problemas.push(`${r.code}: el alias "${alias}" no está marcado como obsoleto`);
+        }
+      }
+    }
+  }
+
+  if (docs.readme !== undefined) {
+    const filas = new Map<string, { anchor: string; severidad: string; categoria: string }>();
+    FILA_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = FILA_RE.exec(docs.readme))) {
+      filas.set(m[2], { anchor: m[1], severidad: celda(m[4]), categoria: celda(m[5]) });
+    }
+    const porCodigo = new Map(rules.map((r) => [r.code, r]));
+    for (const code of filas.keys()) {
+      if (!porCodigo.has(code)) problemas.push(`el README documenta "${code}", que no está en el registro`);
+    }
+    for (const r of rules) {
+      const fila = filas.get(r.code);
+      if (!fila) {
+        problemas.push(`${r.code} no tiene fila en la tabla de reglas del README`);
+        continue;
+      }
+      if (fila.anchor !== r.docAnchor) problemas.push(`${r.code}: el ancla del README es "${fila.anchor}" y la regla dice "${r.docAnchor}"`);
+      if (fila.severidad !== r.defaultSeverity) problemas.push(`${r.code}: el README dice severidad "${fila.severidad}" y la regla dice "${r.defaultSeverity}"`);
+      if (fila.categoria !== r.category) problemas.push(`${r.code}: el README dice categoría "${fila.categoria}" y la regla dice "${r.category}"`);
+    }
+  }
+
+  return problemas;
+}
 
 /** Las reglas del núcleo: las que entiende cualquier sistema Visual FoxPro. */
 export const CORE_RULES: RuleDef[] = [

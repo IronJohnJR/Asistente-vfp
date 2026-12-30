@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parsePrg } from '../src/core/parser/prgParser';
-import { codeLines, DEFAULT_MAX_METHOD_LINES, LONG_METHOD, longMethodDiagnostics } from '../src/core/features/methodLength';
-import { CORE_RULES, RuleRegistry } from '../src/core/features/rules';
-import { toLspDiagnostic } from '../src/core/features/diagnostics';
-import { scanLines } from '../src/core/text/scanner';
-import { splitLines } from '../src/core/text/encoding';
-import type { HostApi, VfpPlugin } from '../src/core/plugin';
+import { parsePrg } from '../src/core';
+import { codeLines, DEFAULT_MAX_METHOD_LINES, LONG_METHOD, longMethodDiagnostics } from '../src/core';
+import { CORE_RULES, RuleRegistry } from '../src/core';
+import { toLspDiagnostic } from '../src/core';
+import { scanLines } from '../src/core';
+import { splitLines } from '../src/core';
+import type { HostApi, VfpPlugin } from '../src/core';
 import { coreRuleContext } from './helpers';
 
 const URI = 'file:///c:/x/largo.prg';

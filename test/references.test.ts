@@ -1,15 +1,15 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
-import { parsePrg } from '../src/core/parser/prgParser';
-import { readPrgSync } from '../src/core/text/encoding';
-import { pathToUri } from '../src/core/uri';
-import { buildCursorContext, Resolver } from '../src/core/features/resolve';
-import { findReferences } from '../src/core/features/references';
-import { documentHighlights } from '../src/core/features/documentHighlight';
-import { incomingCalls, outgoingCalls, prepareCallHierarchy } from '../src/core/features/callHierarchy';
-import type { HostApi, VfpPlugin } from '../src/core/plugin';
+import { SymbolIndex, LayerInfo } from '../src/core';
+import { parsePrg } from '../src/core';
+import { readPrgSync } from '../src/core';
+import { pathToUri } from '../src/core';
+import { buildCursorContext, Resolver } from '../src/core';
+import { findReferences } from '../src/core';
+import { documentHighlights } from '../src/core';
+import { incomingCalls, outgoingCalls, prepareCallHierarchy } from '../src/core';
+import type { HostApi, VfpPlugin } from '../src/core';
 import { FIXTURES, posOf } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'base', priority: 0, role: 'source' };

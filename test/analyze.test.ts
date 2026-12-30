@@ -4,9 +4,9 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CancellationToken, Connection } from 'vscode-languageserver';
 import type { Diagnostic } from 'vscode-languageserver-types';
-import { LspHost } from '../src/core/lspHost';
-import type { RootSpec, VfpPlugin } from '../src/core/plugin';
-import { pathToUri } from '../src/core/uri';
+import { LspHost } from '../src/core';
+import type { RootSpec, VfpPlugin } from '../src/core';
+import { pathToUri } from '../src/core';
 
 /** Lo que el host publicó, por URI: el último envío gana, como en el cliente. */
 type Publicado = Map<string, Diagnostic[]>;

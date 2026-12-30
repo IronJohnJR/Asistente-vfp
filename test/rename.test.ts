@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { AnnotatedTextEdit, TextDocumentEdit, TextEdit } from 'vscode-languageserver-types';
 import * as path from 'path';
-import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
-import { buildCursorContext, Resolver } from '../src/core/features/resolve';
+import { SymbolIndex, LayerInfo } from '../src/core';
+import { buildCursorContext, Resolver } from '../src/core';
 import {
   ANOTACION_HEURISTICO,
   ANOTACION_STRING,
@@ -15,8 +15,8 @@ import {
   RenameError,
   renameWarning,
   SOLO_SOPORTADOS,
-} from '../src/core/features/rename';
-import type { HostApi, VfpPlugin } from '../src/core/plugin';
+} from '../src/core';
+import type { HostApi, VfpPlugin } from '../src/core';
 import { parseFixture, posOf } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'base', priority: 0, role: 'source' };

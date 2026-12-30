@@ -1,0 +1,2 @@
+# Las fuentes de Visual FoxPro llevan CRLF, también en Linux: los tests dependen del fin de línea.
+*.prg text eol=crlf

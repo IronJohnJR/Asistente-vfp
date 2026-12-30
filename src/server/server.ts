@@ -5,7 +5,7 @@
  * Copyright (c) 2026 Juan Rossano. */
 
 import { createConnection, ProposedFeatures } from 'vscode-languageserver/node';
-import { startHost } from '../core/lspHost';
+import { startHost } from '../lsp/lspHost';
 
 const connection = createConnection(ProposedFeatures.all);
 startHost(connection, { configSection: 'vfp', requestPrefix: 'asistenteVfp', diagnosticSource: 'Asistente VFP' });

@@ -1,1 +1,0 @@
-#DEFINE BUILD_VERSION "otra"

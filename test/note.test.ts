@@ -1,12 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
-import { parsePrg } from '../src/core/parser/prgParser';
-import { splitLines, readPrgSync } from '../src/core/text/encoding';
-import { pathToUri } from '../src/core/uri';
-import { buildCursorContext } from '../src/core/features/resolve';
-import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from '../src/core/features/noteDiagnostics';
-import { toLspDiagnostic } from '../src/core/features/diagnostics';
-import { CORE_RULES, RuleRegistry } from '../src/core/features/rules';
+import { SymbolIndex, LayerInfo } from '../src/core';
+import { parsePrg } from '../src/core';
+import { splitLines, readPrgSync } from '../src/core';
+import { pathToUri } from '../src/core';
+import { buildCursorContext } from '../src/core';
+import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from '../src/core';
+import { toLspDiagnostic } from '../src/core';
+import { CORE_RULES, RuleRegistry } from '../src/core';
 import { coreRuleContext, fixturePath, posOf } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'notas', priority: 0, role: 'source' };
@@ -108,7 +108,7 @@ describe('quick fixes de NOTE', () => {
     const n2 = d.filter((x) => x.code === 'N2' && (x.data as { kind?: string })?.kind === 'noteAddParams');
     const actions = noteCodeActions(URI, n2, n2[0].range, text, undefined, NEUTRO);
     const add = actions.find((a) => a.title.includes('tnDos'))!;
-    expect(add.edit!.changes![URI][0].newText).toMatch(/tcUno - Uno\. ;\r\n\t+tnDos - Descripción\.$/);
+    expect(add.edit!.changes![URI][0].newText).toMatch(/tcUno - Uno\. ;\r\n\t+tnDos - Descripcion\.$/);
   });
 
   it('ofrece cada categoría configurada', () => {
@@ -126,7 +126,7 @@ describe('quick fixes de NOTE', () => {
     const g = actions.find((a) => a.title.startsWith('Generar NOTE'))!;
     expect(g.title).toBe('Generar NOTE desde la firma de Algo');
     expect(g.edit!.changes![URI][0].newText).toBe(
-      'NOTE\t[Contrato] Resumen de qué hace. ;\r\n\t\tParametros: ;\r\n\t\t\ttcA - Descripción. ;\r\n\t\tRetorna: String - Descripción.\r\n',
+      'NOTE\t[Contrato] Resumen de que hace. ;\r\n\t\tParametros: ;\r\n\t\t\ttcA - Descripcion. ;\r\n\t\tRetorna: String - Descripcion.\r\n',
     );
     // Sin categorías configuradas queda un hueco para escribirla.
     const neutro = noteCodeActions(URI, [], { start: pos, end: pos }, text, ctxDe(text, 'function Algo'), NEUTRO);

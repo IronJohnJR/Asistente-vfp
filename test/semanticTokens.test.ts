@@ -1,15 +1,15 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
-import { parsePrg } from '../src/core/parser/prgParser';
-import { readPrgSync } from '../src/core/text/encoding';
-import { pathToUri } from '../src/core/uri';
-import { buildCursorContext, Resolver } from '../src/core/features/resolve';
-import { encodeTokens, SemToken, semanticTokens, SEMANTIC_TOKEN_TYPES, tokensDelta } from '../src/core/features/semanticTokens';
+import { SymbolIndex, LayerInfo } from '../src/core';
+import { parsePrg } from '../src/core';
+import { readPrgSync } from '../src/core';
+import { pathToUri } from '../src/core';
+import { buildCursorContext, Resolver } from '../src/core';
+import { encodeTokens, SemToken, semanticTokens, SEMANTIC_TOKEN_TYPES, tokensDelta } from '../src/core';
 import type { Connection } from 'vscode-languageserver';
-import type { HostApi, VfpPlugin } from '../src/core/plugin';
-import { LspHost } from '../src/core/lspHost';
+import type { HostApi, VfpPlugin } from '../src/core';
+import { LspHost } from '../src/core';
 import { FIXTURES, posOf } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'base', priority: 0, role: 'source' };
@@ -238,5 +238,16 @@ describe('semantic tokens: archivos que el índice no parsea entero', () => {
     // El color sería a medias de todos modos: el índice no tiene los símbolos de ese archivo.
     const r = await tokensPorElHost('file:///c:/x/generados/gen_cosa.prg');
     expect(r.data).toEqual([]);
+  });
+});
+
+describe('semantic tokens: comentarios que continúan', () => {
+  it('pinta las líneas que siguen a un comentario terminado en `;`, y no la primera ni el código', () => {
+    const texto = '\tNOTE\t[Contrato] Resumen. ;\r\n\t\tParametros: ;\r\n\t\t\ttcA - Descripcion.\r\n\tx = 1\r\n* suelto\r\n';
+    const { tokens } = tokensOf('base/Nota.prg', texto);
+    expect(tokens.filter((t) => t.type === 'comment')).toEqual([
+      { line: 1, char: 2, length: 'Parametros: ;'.length, type: 'comment', modifiers: [] },
+      { line: 2, char: 3, length: 'tcA - Descripcion.'.length, type: 'comment', modifiers: [] },
+    ]);
   });
 });

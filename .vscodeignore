@@ -9,3 +9,5 @@ tsconfig.json
 .gitignore
 *.code-workspace
 CONTRIBUTING.md
+.docs/**
+.gitattributes

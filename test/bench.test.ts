@@ -1,23 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
-import { scanRoots } from '../src/core/index/workspaceScanner';
-import { buildCursorContext, Resolver } from '../src/core/features/resolve';
-import { semanticTokens } from '../src/core/features/semanticTokens';
-import { deprecatedUseDiagnostics } from '../src/core/features/deprecatedUses';
-import { unusedLocalDiagnostics } from '../src/core/features/unusedLocals';
-import { longMethodDiagnostics } from '../src/core/features/methodLength';
-import { deepNestingDiagnostics } from '../src/core/features/nesting';
-import { foldingRanges } from '../src/core/features/folding';
-import { completion, templateCompletion } from '../src/core/features/completion';
-import { argumentDiagnostics, ASSIGN_TYPE_MISMATCH, DODEFAULT_ARITY } from '../src/core/features/argumentTypes';
-import { readOnlyReason } from '../src/core/features/rename';
-import { undeclaredVariableDiagnostics } from '../src/core/features/undeclaredVariables';
-import { parsePrg } from '../src/core/parser/prgParser';
-import { readPrgSync } from '../src/core/text/encoding';
-import { pathToUri } from '../src/core/uri';
-import type { HostApi } from '../src/core/plugin';
+import { SymbolIndex, LayerInfo } from '../src/core';
+import { scanRoots } from '../src/core';
+import { buildCursorContext, Resolver } from '../src/core';
+import { semanticTokens } from '../src/core';
+import { deprecatedUseDiagnostics } from '../src/core';
+import { unusedLocalDiagnostics } from '../src/core';
+import { longMethodDiagnostics } from '../src/core';
+import { deepNestingDiagnostics } from '../src/core';
+import { foldingRanges } from '../src/core';
+import { completion, templateCompletion } from '../src/core';
+import { argumentDiagnostics, ASSIGN_TYPE_MISMATCH, DODEFAULT_ARITY } from '../src/core';
+import { readOnlyReason } from '../src/core';
+import { undeclaredVariableDiagnostics } from '../src/core';
+import { parsePrg } from '../src/core';
+import { readPrgSync } from '../src/core';
+import { pathToUri } from '../src/core';
+import type { HostApi } from '../src/core';
 
 /**
  * Medición sobre un repo real. Solo corre con VFP_BENCH_ROOT definido, por ejemplo:

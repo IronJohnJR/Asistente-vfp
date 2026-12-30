@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.1 — 30/12/2026
+
+Correcciones que salieron de la primera prueba de la 0.5.0.
+
+- **Regla nueva `M1`**: llamar a un método de la clase sin `this.` no daba ningún aviso ni mostraba los
+  parámetros. Ahora avisa, y la corrección rápida agrega `this.`.
+- **Un `NOTE` de varias líneas se ve entero como comentario**, también si otra extensión de FoxPro aporta los
+  colores. La gramática propia nunca se había cargado, porque el archivo tenía un error de formato.
+- **El `NOTE` que genera la extensión, y los snippets, van en ASCII**: antes el texto de ejemplo hacía saltar `N5`.
+
+## 0.5.0 — 30/12/2026
+
+El análisis pasa a un proyecto propio, [Asistente-core](https://github.com/IronJohnJR/Asistente-core),
+para poder usarlo también sin editor. **Para quien usa la extensión no cambia nada**: los avisos, las
+correcciones y la configuración son los mismos.
+
+- El parser, el índice, la resolución de tipos y las reglas están en Asistente-core, que trae además una
+  línea de comandos.
+- El servidor de lenguaje queda en `src/lsp`. `src/core/index.ts` sigue exportando todo junto para las
+  extensiones que especializan esta.
+- Los plugins pueden registrar reglas con `registerRules`, que funciona también sin editor.
+- Para compilar hace falta clonar Asistente-core en la carpeta hermana (ver [CONTRIBUTING](CONTRIBUTING.md)).
+
 ## 0.4.1 — 28/12/2026
 
 Versión de **reglas de diagnóstico**: los avisos dejan de ser texto suelto y pasan a ser reglas con

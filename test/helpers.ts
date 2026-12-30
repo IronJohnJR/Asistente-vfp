@@ -2,8 +2,18 @@ import * as path from 'path';
 import { readPrgSync } from '../src/core/text/encoding';
 import { pathToUri } from '../src/core/uri';
 import { parsePrg, ParseOptions } from '../src/core/parser/prgParser';
+import { CORE_RULES, RuleRegistry } from '../src/core/features/rules';
+import type { RuleContext } from '../src/core/features/diagnostics';
 
 export const FIXTURES = path.join(__dirname, 'fixtures', 'generic');
+
+/**
+ * Contexto de reglas para pasarle a `toLspDiagnostic`: las del núcleo y una URL de documentación.
+ * Uno nuevo por llamada, para que un test que registre una regla no se la deje a los demás.
+ */
+export function coreRuleContext(): RuleContext {
+  return { rules: new RuleRegistry(CORE_RULES), docBaseUrl: 'https://ejemplo.test/README.md' };
+}
 
 export function fixturePath(rel: string): string {
   return path.join(FIXTURES, rel);

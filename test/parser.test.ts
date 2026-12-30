@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parsePrg } from '../src/core/parser/prgParser';
 import { scanLine, scanLines } from '../src/core/text/scanner';
 import { buildLogicalLines } from '../src/core/text/logicalLines';
+import { CORE_RULES, RuleRegistry } from '../src/core/features/rules';
 import { parseFixture } from './helpers';
 
 describe('scanner', () => {
@@ -64,7 +65,7 @@ describe('prgParser', () => {
     const { parsed, text } = parseFixture('misc/NoteTrampa.prg');
     const d2 = parsed.diagnostics.filter((d) => d.code === 'D2');
     expect(d2).toHaveLength(1);
-    expect(d2[0].severity).toBe('error');
+    expect(new RuleRegistry(CORE_RULES).severityOf('D2')).toBe('error');
     expect(d2[0].range.start.line).toBe(4);
     const d1 = parsed.diagnostics.filter((d) => d.code === 'D1');
     // Solo el NOTE dentro del cuerpo queda huérfano; el que precede a una propiedad la documenta (§5.4).

@@ -109,6 +109,13 @@ export class SymbolIndex {
   private auxFiles = new Map<string, AuxFile[]>();
   private loaderMisses = new Set<string>();
   /**
+   * Nombres que alguna vez tuvieron un miembro marcado `[Obsoleto]` (P3.4). Es un filtro **conservador**
+   * para no resolver cada identificador del archivo buscando usos obsoletos: un nombre que dejó de
+   * estarlo sigue acá hasta el próximo `clear`, y lo único que cuesta es resolver esa palabra de más.
+   * Quién es obsoleto de verdad lo dice la declaración que se resuelve.
+   */
+  private deprecatedNames = new Set<string>();
+  /**
    * Carga perezosa de una clase que no está en el índice (por ejemplo, generados por nombre de archivo).
    * Devuelve el archivo a agregar, o undefined.
    */
@@ -145,9 +152,15 @@ export class SymbolIndex {
       const ce: ClassEntry = { decl, layer: entry.layer, fileUri };
       push(this.classes, decl.name.toLowerCase(), ce);
       if (decl.parent) push(this.children, decl.parent.toLowerCase(), ce);
-      for (const m of decl.members) push(this.members, m.name.toLowerCase(), { decl: m, owner: ce, layer: entry.layer, fileUri });
+      for (const m of decl.members) {
+        push(this.members, m.name.toLowerCase(), { decl: m, owner: ce, layer: entry.layer, fileUri });
+        if (m.doc?.deprecated) this.deprecatedNames.add(m.name.toLowerCase());
+      }
     }
-    for (const p of entry.parsed.procedures) push(this.procs, p.name.toLowerCase(), { decl: p, layer: entry.layer, fileUri });
+    for (const p of entry.parsed.procedures) {
+      push(this.procs, p.name.toLowerCase(), { decl: p, layer: entry.layer, fileUri });
+      if (p.doc?.deprecated) this.deprecatedNames.add(p.name.toLowerCase());
+    }
     this.version++;
   }
 
@@ -171,6 +184,7 @@ export class SymbolIndex {
     this.filesByBase.clear();
     this.auxFiles.clear();
     this.loaderMisses.clear();
+    this.deprecatedNames.clear();
     this.version++;
   }
 
@@ -338,6 +352,14 @@ export class SymbolIndex {
    * ¿El índice conoce este nombre, como clase, miembro o procedimiento? Tres búsquedas en Map, sin
    * ordenar ni copiar nada: sirve para descartar rápido antes de una resolución cara.
    */
+  /**
+   * Si vale la pena resolver esta palabra buscando un uso obsoleto. Conservador: puede decir que sí y
+   * que la declaración resuelta no esté marcada. Decir que no, en cambio, es seguro.
+   */
+  maybeDeprecated(name: string): boolean {
+    return this.deprecatedNames.has(name.toLowerCase());
+  }
+
   knowsName(name: string): boolean {
     const n = name.toLowerCase();
     return this.classes.has(n) || this.members.has(n) || this.procs.has(n);

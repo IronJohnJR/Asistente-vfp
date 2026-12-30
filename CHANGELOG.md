@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.4.1 — 28/12/2026
+
+Versión de **reglas de diagnóstico**: los avisos dejan de ser texto suelto y pasan a ser reglas con
+código, severidad configurable y documentación propia. Son dieciocho; seis son nuevas.
+
+### Las reglas tienen nombre
+
+- **Un registro único**: cada regla declara su código, su título, su severidad por defecto, su categoría
+  y —con el vocabulario de Sonar, para poder exportar los avisos a una herramienta de calidad— un **tipo**
+  (`bug`, `codeSmell`, `vulnerability`), uno o más **impactos** (`reliability`, `maintainability`,
+  `security`, con nivel) y un **costo de remediación** en minutos. Los tres últimos son obligatorios: una
+  regla sin ellos no se registra.
+- **El código de cada aviso es un link**: lleva a su fila de la tabla [Reglas de
+  diagnóstico](README.md#reglas-de-diagnóstico) del README, donde está qué mira y qué no.
+- **Un test de consistencia** compara el registro con el esquema de `vfp.diagnostics.rules` y con esa
+  tabla: una regla nueva no puede quedar sin documentar ni sin configurar.
+- `argTypeMismatch` pasa a llamarse **`T1`**; el nombre viejo sigue valiendo como alias.
+
+### Severidad por regla y supresión
+
+- **`vfp.diagnostics.rules`**: la severidad de cada regla por código —`{ "T1": "off", "N1": "warning" }`—
+  o, para las que tienen umbral, un objeto con opciones: `{ "S138": { "severity": "warning", "max": 150 } }`.
+  Las seis claves booleanas de antes (`vfp.diagnostics.argumentTypes`, `vfp.note.requireCategory` y las
+  demás) quedan **obsoletas**: siguen funcionando con un alias y se quitan en la versión siguiente.
+- **Supresión en el código**: `* vfp-disable-next-line T1`, `&& vfp-disable-line L1` y los tramos
+  `vfp-disable` / `vfp-enable`, con el quick fix **Suprimir `X` en esta línea**. Hay que nombrar la regla:
+  no existe la supresión «de todo». `D2` no se puede suprimir —es un error de compilación— y una directiva
+  sin códigos avisa con la regla nueva **`S1`**.
+
+### Diagnósticos nuevos
+
+- **`L2`** (atenuada): una variable de un `local` que el método nunca usa. No se miran los parámetros —la
+  firma puede venir de un override— ni los métodos con macros. Quick fix para sacarla del `local`.
+- **`N7`** (tachado): cada uso de algo cuyo `NOTE` empieza con `[Obsoleto]`, resuelto sin heurística.
+  `N0` marcaba la declaración; esta marca los lugares donde hay que cambiar algo.
+- **`T2`** (información): `lcTexto = 5` cuando `lcTexto` se declaró `as Character`. Se compara igual que
+  en `T1`, y el lado derecho tiene que tener un tipo inequívoco: un literal, otra variable con `AS` o una
+  sola llamada con `AS` de retorno.
+- **`S138`** (información): un método con más de **100 líneas de código** —sin blancos, sin comentarios y
+  sin bloques `TEXT`—. El umbral es de la regla: `{ "S138": { "max": 150 } }`.
+- **`S134`** (información): un `if` o un `do case` que abre el nivel **5** de condicionales dentro de un
+  método. Los tramos (`else`, `case`) no suman, y los bucles y el `try` no cuentan. Avisa una sola vez por
+  método, sobre el primer nivel de más.
+
+### Analizar el workspace
+
+- Dos requests nuevos, `<prefijo>/analyze` y `<prefijo>/clearDiagnostics`: calculan los diagnósticos de
+  **todos los archivos editables** del índice, no solo los abiertos, con progreso y cancelación, y los
+  limpian. Un archivo que se cierra conserva lo que el análisis encontró.
+
 ## 0.3.1 — 24/12/2026
 
 Versión de **herencia**: todo lo que se agrega vive en la relación entre una clase y sus ancestros.

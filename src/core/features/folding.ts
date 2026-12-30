@@ -17,9 +17,10 @@
 
 import { FoldingRange, FoldingRangeKind } from 'vscode-languageserver-types';
 import type { ScannedLine } from '../text/scanner';
+import { controlLine, type ControlKind } from '../text/blocks';
 import type { CursorContext } from './resolve';
 
-type BlockKind = 'class' | 'method' | 'with' | 'if' | 'docase' | 'case' | 'loop' | 'try' | 'text' | 'preproc';
+type BlockKind = ControlKind | 'class' | 'method' | 'with' | 'text' | 'preproc';
 
 /** Apertura pendiente de cierre. */
 interface Open {
@@ -33,21 +34,6 @@ const METHOD_RE = /^\s*(?:(?:protected|hidden)\s+)?(?:function|procedure)\s+[\w.
 const METHOD_END_RE = /^\s*(?:endfunc|endproc)\b/i;
 const WITH_RE = /^\s*with\b/i;
 const WITH_END_RE = /^\s*endwith\b/i;
-const IF_RE = /^\s*if\b/i;
-const ELSE_RE = /^\s*else\b/i;
-const IF_END_RE = /^\s*endif\b/i;
-const DOCASE_RE = /^\s*do\s+case\b/i;
-const CASE_RE = /^\s*(?:case\b|otherwise\b)/i;
-const CASE_END_RE = /^\s*endcase\b/i;
-const FOR_RE = /^\s*for\b/i;
-const FOR_END_RE = /^\s*(?:endfor\b|next\b)/i;
-const SCAN_RE = /^\s*scan\b/i;
-const SCAN_END_RE = /^\s*endscan\b/i;
-const DO_WHILE_RE = /^\s*do\s+while\b/i;
-const DO_END_RE = /^\s*enddo\b/i;
-const TRY_RE = /^\s*try\b/i;
-const CATCH_RE = /^\s*(?:catch\b|finally\b)/i;
-const TRY_END_RE = /^\s*endtry\b/i;
 const TEXT_RE = /^\s*text\b(?!\s*=)/i;
 const TEXT_END_RE = /^\s*endtext\b/i;
 const PREPROC_RE = /^\s*#\s*if(?:def|ndef)?\b/i;
@@ -122,26 +108,15 @@ export function foldingRanges(ctx: CursorContext): FoldingRange[] {
       stack.push({ kind: 'method', line: i });
     } else if (WITH_END_RE.test(m)) closeBlock(stack, 'with', i, out);
     else if (WITH_RE.test(m)) stack.push({ kind: 'with', line: i });
-    else if (IF_END_RE.test(m)) closeBlock(stack, 'if', i, out);
-    else if (ELSE_RE.test(m)) {
-      // El `else` cierra su tramo y abre el siguiente, que termina en el `endif`.
-      closeBlock(stack, 'if', i, out);
-      stack.push({ kind: 'if', line: i });
-    } else if (IF_RE.test(m)) stack.push({ kind: 'if', line: i });
-    else if (CASE_END_RE.test(m)) {
-      closeBlock(stack, 'case', i, out);
-      closeBlock(stack, 'docase', i, out);
-    } else if (DOCASE_RE.test(m)) stack.push({ kind: 'docase', line: i });
-    else if (CASE_RE.test(m)) {
-      closeBlock(stack, 'case', i, out);
-      stack.push({ kind: 'case', line: i });
-    } else if (TRY_END_RE.test(m)) closeBlock(stack, 'try', i, out);
-    else if (CATCH_RE.test(m)) {
-      closeBlock(stack, 'try', i, out);
-      stack.push({ kind: 'try', line: i });
-    } else if (TRY_RE.test(m)) stack.push({ kind: 'try', line: i });
-    else if (FOR_END_RE.test(m) || SCAN_END_RE.test(m) || DO_END_RE.test(m)) closeBlock(stack, 'loop', i, out);
-    else if (FOR_RE.test(m) || SCAN_RE.test(m) || DO_WHILE_RE.test(m)) stack.push({ kind: 'loop', line: i });
+    else {
+      // Los bloques de control los reconoce `text/blocks`, que comparte con la regla de anidamiento.
+      // Un tramo nuevo (`else`, `case`, `catch`) cierra el anterior y abre el siguiente.
+      const c = controlLine(m);
+      if (!c) continue;
+      if (c.closes) closeBlock(stack, c.closes, i, out);
+      if (c.andCloses) closeBlock(stack, c.andCloses, i, out);
+      if (c.opens) stack.push({ kind: c.opens, line: i });
+    }
   }
   // Lo que quedó abierto al terminar el archivo llega hasta la última línea con contenido.
   const fin = lastNonBlank(scanned, scanned.length - 1);

@@ -17,10 +17,10 @@ import { definitionWithLocals, documentSymbols, implementationLocations, typeDef
 import { documentLinks } from '../src/core/features/documentLinks';
 import { addLocalFix, removeSemicolonFix, toLspDiagnostic } from '../src/core/features/diagnostics';
 import { undeclaredVariableDiagnostics, UNDECLARED_VARIABLE } from '../src/core/features/undeclaredVariables';
-import { ARG_TYPE_MISMATCH, argumentDiagnostics, DODEFAULT_ARITY, typeGroup } from '../src/core/features/argumentTypes';
+import { ARG_TYPE_MISMATCH, argumentDiagnostics, ASSIGN_TYPE_MISMATCH, DODEFAULT_ARITY, typeGroup } from '../src/core/features/argumentTypes';
 import type { HostApi } from '../src/core/plugin';
 import type { VfpPlugin } from '../src/core/plugin';
-import { FIXTURES, loadFixture, posOf } from './helpers';
+import { coreRuleContext, FIXTURES, loadFixture, posOf } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'base', priority: 0, role: 'source' };
 const MISC: LayerInfo = { id: 'misc', label: 'misc', priority: 1, role: 'source' };
@@ -148,7 +148,7 @@ describe('signature help', () => {
 describe('P2.3 (A1): más argumentos que parámetros en dodefault()', () => {
   const HIJA = 'herencia/Hija.prg';
   /** Escribe un método entero dentro de la clase Hija y devuelve los avisos A1. */
-  const avisos = (metodo: string, checks = { types: false, dodefaultArguments: true }) => {
+  const avisos = (metodo: string, checks = { types: false, dodefaultArguments: true, assignments: false }) => {
     const text = texts.get(HIJA)!.replace('\t&& AQUI', metodo);
     const uri = pathToUri(path.join(FIXTURES, HIJA));
     return argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, WS, checks);
@@ -159,10 +159,10 @@ describe('P2.3 (A1): más argumentos que parámetros en dodefault()', () => {
   it('avisa, como advertencia y con código A1, cuando se pasan de más', () => {
     const d = avisos(TRES);
     expect(d).toHaveLength(1);
-    expect(d[0].severity).toBe('warning');
     expect(d[0].code).toBe(DODEFAULT_ARITY);
     expect(d[0].message).toBe('Más argumentos que parámetros: Abuela.Armar recibe 2 y se le pasan 3.');
-    expect(toLspDiagnostic(d[0]).severity).toBe(DiagnosticSeverity.Warning);
+    // La severidad ya no la pone la regla: sale del registro (P3.1).
+    expect(toLspDiagnostic(d[0], undefined, coreRuleContext())!.severity).toBe(DiagnosticSeverity.Warning);
   });
 
   it('el rango son los argumentos de más', () => {
@@ -185,13 +185,13 @@ describe('P2.3 (A1): más argumentos que parámetros en dodefault()', () => {
     const rel = 'misc/Firmas.prg';
     const text = texts.get(rel)!.replace('return tcA + tcB + tcC', 'return dodefault( tcA, tcB, tcC )');
     const uri = pathToUri(path.join(FIXTURES, rel));
-    expect(argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC, { types: false, dodefaultArguments: true })).toEqual([]);
+    expect(argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC, { types: false, dodefaultArguments: true, assignments: false })).toEqual([]);
   });
 
   it('cada chequeo va con su setting, en el mismo recorrido', () => {
-    expect(avisos(TRES, { types: false, dodefaultArguments: false })).toEqual([]);
+    expect(avisos(TRES, { types: false, dodefaultArguments: false, assignments: false })).toEqual([]);
     // Encendidos los dos, A1 sigue saliendo: comparten el recorrido pero no se pisan.
-    expect(avisos(TRES, { types: true, dodefaultArguments: true }).some((d) => d.code === DODEFAULT_ARITY)).toBe(true);
+    expect(avisos(TRES, { types: true, dodefaultArguments: true, assignments: false }).some((d) => d.code === DODEFAULT_ARITY)).toBe(true);
   });
 });
 
@@ -220,10 +220,9 @@ describe('P2.4 (L1): variable que el método no declaró', () => {
       'lcProcedimiento = "sí"',
     ]);
     const primero = d[0];
-    expect(primero.severity).toBe('info');
     expect(primero.code).toBe(UNDECLARED_VARIABLE);
     expect(primero.message).toBe('Variable no declarada: lnTotal no está en local, lparameters ni parameters del método.');
-    expect(toLspDiagnostic(primero).severity).toBe(DiagnosticSeverity.Information);
+    expect(toLspDiagnostic(primero, undefined, coreRuleContext())!.severity).toBe(DiagnosticSeverity.Information);
     // El rango es el nombre, no la línea entera.
     expect(primero.range.start).toEqual(posOf(fx().text, 'lnTotal = 0'));
     expect(primero.range.end.character - primero.range.start.character).toBe('lnTotal'.length);
@@ -251,22 +250,22 @@ describe('P2.4 (L1): variable que el método no declaró', () => {
 
   it('el quick fix agrega el nombre al local que ya existe', () => {
     const { text, uri } = fx();
-    const fix = addLocalFix(uri, toLspDiagnostic(avisos()[0]))!;
+    const fix = addLocalFix(uri, toLspDiagnostic(avisos()[0], undefined, coreRuleContext())!)!;
     expect(fix.title).toBe('Declarar lnTotal como local');
     const edit = fix.edit!.changes![uri][0];
     expect(edit.newText).toBe(', lnTotal');
-    expect(edit.range.start).toEqual(posOf(text, 'local lcTexto\n', 1, 'local lcTexto'.length));
+    expect(edit.range.start).toEqual(posOf(text, 'local lcTexto', 1, 'local lcTexto'.length));
   });
 
   it('sin local previo, el quick fix escribe la línea después de lparameters', () => {
     const { text, uri } = fx();
     const d = avisos().find((x) => x.message.includes('lcOtro'))!;
-    const edit = addLocalFix(uri, toLspDiagnostic(d))!.edit!.changes![uri][0];
+    const edit = addLocalFix(uri, toLspDiagnostic(d, undefined, coreRuleContext())!)!.edit!.changes![uri][0];
     expect(edit.newText).toBe('\t\tlocal lcOtro\n');
     expect(edit.range.start).toEqual({ line: posOf(text, 'lcOtro = tcModo').line, character: 0 });
     // Y si no hay ni lparameters, antes de la primera sentencia del cuerpo.
     const bucle = avisos().find((x) => x.message.includes('lnI'))!;
-    const otro = addLocalFix(uri, toLspDiagnostic(bucle))!.edit!.changes![uri][0];
+    const otro = addLocalFix(uri, toLspDiagnostic(bucle, undefined, coreRuleContext())!)!.edit!.changes![uri][0];
     expect(otro.range.start).toEqual({ line: posOf(text, 'for lnI = 1 to 10').line, character: 0 });
   });
 
@@ -280,17 +279,19 @@ describe('H5: tipo de argumento frente al AS del parámetro', () => {
   const diags = () => {
     const text = texts.get(rel)!;
     const uri = pathToUri(path.join(FIXTURES, rel));
-    return argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC, { types: true, dodefaultArguments: false });
+    return argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC, { types: true, dodefaultArguments: false, assignments: false });
   };
   const lineOf = (needle: string) => posOf(texts.get(rel)!, needle).line;
   const at = (line: number) => diags().filter((d) => d.range.start.line === line);
 
   it('literales y variables con AS que no coinciden: información con código propio', () => {
     const all = diags();
-    // P1.6: información, no advertencia, hasta que la severidad sea configurable (P3.2).
-    expect(all.every((d) => d.severity === 'info' && d.code === ARG_TYPE_MISMATCH)).toBe(true);
-    // Y lo que llega al editor es Information.
-    expect(all.map((d) => toLspDiagnostic(d).severity)).toEqual(all.map(() => DiagnosticSeverity.Information));
+    expect(all.every((d) => d.code === ARG_TYPE_MISMATCH)).toBe(true);
+    // P1.6: información, no advertencia, para que el aviso no tape los errores. Lo decide el registro.
+    const ctx = coreRuleContext();
+    expect(all.map((d) => toLspDiagnostic(d, undefined, ctx)!.severity)).toEqual(all.map(() => DiagnosticSeverity.Information));
+    // Y el código del aviso es un link a su fila del README.
+    expect(toLspDiagnostic(all[0], undefined, ctx)!.codeDescription!.href).toBe('https://ejemplo.test/README.md#t1');
     const mal = at(lineOf('this.Recibir( 12,'));
     expect(mal.map((d) => d.message)).toEqual([
       'Tipo incorrecto: el parámetro tcTexto de TiposArgumento.Recibir se declaró String y recibe Numeric.',
@@ -420,7 +421,7 @@ describe('diagnósticos y outline', () => {
     const parsed = parsePrg(text, uri);
     const d2 = parsed.diagnostics.find((d) => d.code === 'D2')!;
     const lines = text.split(/\r\n/);
-    const fix = removeSemicolonFix(uri, toLspDiagnostic(d2), lines[d2.range.start.line])!;
+    const fix = removeSemicolonFix(uri, toLspDiagnostic(d2, undefined, coreRuleContext())!, lines[d2.range.start.line])!;
     const edit = fix.edit!.changes![uri][0];
     const line = lines[edit.range.start.line];
     const fixed = line.substring(0, edit.range.start.character) + line.substring(edit.range.end.character);
@@ -583,5 +584,85 @@ describe('P1.2: escaneo de archivos auxiliares', () => {
     expect(idx.auxFilesNamed('noexiste.h')).toEqual([]);
     idx.clear();
     expect(idx.auxFilesNamed('build.h')).toEqual([]);
+  });
+});
+
+describe('P3.6 (T2): tipo de lo asignado frente al AS de la variable', () => {
+  const rel = 'misc/TiposAsignacion.prg';
+  const diags = () => {
+    const text = texts.get(rel)!;
+    const uri = pathToUri(path.join(FIXTURES, rel));
+    return argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC, { types: false, dodefaultArguments: false, assignments: true });
+  };
+  const lineOf = (needle: string) => posOf(texts.get(rel)!, needle).line;
+  const at = (needle: string) => diags().filter((d) => d.range.start.line === lineOf(needle));
+
+  it('avisa, como información, cuando el tipo no es el declarado', () => {
+    const all = diags();
+    expect(all.every((d) => d.code === ASSIGN_TYPE_MISMATCH)).toBe(true);
+    const ctx = coreRuleContext();
+    expect(toLspDiagnostic(all[0], undefined, ctx)!.severity).toBe(DiagnosticSeverity.Information);
+    expect(toLspDiagnostic(all[0], undefined, ctx)!.codeDescription!.href).toBe('https://ejemplo.test/README.md#t2');
+  });
+
+  it('un literal de otra familia', () => {
+    expect(at('lcTexto = 5').map((d) => d.message)).toEqual([
+      'Tipo incorrecto en la asignación: lcTexto es Character y recibe Numeric (TiposAsignacion.Hacer).',
+    ]);
+    expect(at('lnTotal = "cinco"').map((d) => d.message)).toEqual([
+      'Tipo incorrecto en la asignación: lnTotal es Numeric y recibe Character (TiposAsignacion.Hacer).',
+    ]);
+    // El rango es lo asignado, no la variable.
+    const d = at('lcTexto = 5')[0];
+    expect(texts.get(rel)!.split('\r\n')[d.range.start.line].substring(d.range.start.character, d.range.end.character)).toBe('5');
+  });
+
+  it('el retorno de un método tipado, resuelto sin heurística', () => {
+    expect(at('lnTotal = this.Nombre()').map((d) => d.message)).toEqual([
+      'Tipo incorrecto en la asignación: lnTotal es Numeric y recibe Character (TiposAsignacion.Hacer).',
+    ]);
+    // Receptor sin tipo: la llamada se resolvería por nombre, y eso no alcanza para afirmar nada.
+    expect(at('lcTexto = loOtro.Contar()')).toEqual([]);
+    // Y una función que no está en el índice tampoco.
+    expect(at('lcTexto = NoExiste()')).toEqual([]);
+  });
+
+  it('otra variable con AS, también con `m.`', () => {
+    expect(at('lcTexto = lnTotal').map((d) => d.message)).toEqual([
+      'Tipo incorrecto en la asignación: lcTexto es Character y recibe Numeric (TiposAsignacion.Hacer).',
+    ]);
+    expect(at('m.lcTexto = .T.').map((d) => d.message)).toEqual([
+      'Tipo incorrecto en la asignación: lcTexto es Character y recibe Logical (TiposAsignacion.Hacer).',
+    ]);
+  });
+
+  it('lo compatible no avisa', () => {
+    for (const linea of [
+      'lcTexto = this.Nombre()', // el tipo que corresponde
+      'lnTotal = this.Contar()',
+      'lnTotal = 1.5', // los numéricos entre sí
+      'ldFecha = {^2026-01-01 10:30}', // Date con DateTime
+      'loObj = .NULL.', // .NULL. vale para cualquier tipo
+      'luLibre = 1', // sin AS, no se sabe
+      'lnTotal = lnTotal + 1', // una expresión no se analiza
+      'this.oProp = 5', // una propiedad no declara tipo
+      'loObj = this',
+    ]) {
+      expect(at(linea), linea).toEqual([]);
+    }
+  });
+
+  it('una macro deja la línea sin analizar', () => {
+    const text = texts.get(rel)!.replace('lcTexto = 5', 'lcTexto = &lcMacro');
+    const uri = pathToUri(path.join(FIXTURES, rel));
+    const d = argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC, { types: false, dodefaultArguments: false, assignments: true });
+    expect(d.filter((x) => x.range.start.line === posOf(text, 'lcTexto = &lcMacro').line)).toEqual([]);
+  });
+
+  it('se apaga con su regla, sin tocar T1 ni A1', () => {
+    const text = texts.get(rel)!;
+    const uri = pathToUri(path.join(FIXTURES, rel));
+    expect(argumentDiagnostics(uri, text, parsePrg(text, uri), index, resolver, MISC, { types: true, dodefaultArguments: true, assignments: false })).toEqual([]);
+    expect(diags().length).toBeGreaterThan(0);
   });
 });

@@ -9,6 +9,7 @@ import { memberLocals } from '../parser/prgParser';
 import { LogicalLine, logicalLineAt, toOffset } from '../text/logicalLines';
 import type { SymbolIndex } from '../index/symbolIndex';
 import type { CursorContext, Resolver } from './resolve';
+import { contextWalker, type ContextWalker } from './context';
 
 /**
  * E2.3: semantic tokens. Se pintan encima de la gramática TextMate, que sigue funcionando sola:
@@ -120,36 +121,8 @@ export function semanticTokens(ctx: CursorContext, resolver: Resolver, range?: R
   const from = Math.max(0, range?.start.line ?? 0);
   const to = Math.min(ctx.lines.length - 1, range?.end.line ?? ctx.lines.length - 1);
 
-  const llCache = new Map<number, LogicalLine | undefined>();
-  const ll = (line: number): LogicalLine | undefined => {
-    if (llCache.has(line)) return llCache.get(line);
-    const v = logicalLineAt(ctx.scanned, line);
-    llCache.set(line, v);
-    return v;
-  };
-  const clsCache = new Map<number, ClassDecl | undefined>();
-  const clsAt = (line: number): ClassDecl | undefined => {
-    if (clsCache.has(line)) return clsCache.get(line);
-    const v = ctx.parsed.classes.find((c) => c.range.start.line <= line && line <= c.range.end.line);
-    clsCache.set(line, v);
-    return v;
-  };
-  const localsCache = new Map<MemberDecl, MemberDecl>();
-  const memberAt = (line: number): MemberDecl | undefined => {
-    const cls = clsAt(line);
-    const candidates = cls ? cls.members : ctx.parsed.procedures;
-    const m = candidates.find(
-      (x) => (x.kind === 'method' || x.kind === 'procedure' || x.kind === 'function') && x.range.start.line <= line && line <= x.range.end.line,
-    );
-    if (!m) return undefined;
-    if (m.locals) return m;
-    let withLocals = localsCache.get(m);
-    if (!withLocals) {
-      withLocals = { ...m, locals: memberLocals(ctx.lines, m) };
-      localsCache.set(m, withLocals);
-    }
-    return withLocals;
-  };
+  const walker = contextWalker(ctx);
+  const { memberAt } = walker;
 
   const out: SemToken[] = [];
   for (let line = from; line <= to; line++) {
@@ -162,7 +135,7 @@ export function semanticTokens(ctx: CursorContext, resolver: Resolver, range?: R
     // las fábricas del framework. Se colorea el contenido, sin las comillas.
     for (const str of s.strings) {
       if (str.start >= limit) break;
-      const token = classifyLiteral(line, str.start, ctx, resolver, ll, clsAt, memberAt);
+      const token = classifyLiteral(line, str.start, ctx, resolver, walker);
       if (token) out.push(token);
     }
 
@@ -187,7 +160,7 @@ export function semanticTokens(ctx: CursorContext, resolver: Resolver, range?: R
       // cadena (`x.`, el caso de las globales que resuelve el plugin).
       if (!worthResolving(lower, text[char + word.length] === '.', resolver.index, memberAt(line), consts)) continue;
 
-      const token = classify(word, line, char, ctx, resolver, ll, clsAt, memberAt, consts);
+      const token = classify(word, line, char, ctx, resolver, walker, consts);
       if (token) out.push({ line, char, length: word.length, ...token });
     }
   }
@@ -219,43 +192,15 @@ function classifyLiteral(
   strStart: number,
   ctx: CursorContext,
   resolver: Resolver,
-  ll: (line: number) => LogicalLine | undefined,
-  clsAt: (line: number) => ClassDecl | undefined,
-  memberAt: (line: number) => MemberDecl | undefined,
+  walker: ContextWalker,
 ): SemToken | undefined {
-  const at = contextAt(line, strStart + 1, ctx, ll, clsAt, memberAt);
+  const at = walker.at(line, strStart + 1);
   if (!at) return undefined;
   const target = resolver.resolveAt(at);
   if (!target || target.heuristic || target.kind !== 'class' || !target.classes?.length) return undefined;
   const { start, end } = target.range;
   if (start.line !== end.line || end.character <= start.character) return undefined;
   return { line: start.line, char: start.character, length: end.character - start.character, type: 'class', modifiers: [] };
-}
-
-/** Contexto del núcleo reposicionado sobre (line, char), con la clase y el método que lo contienen. */
-function contextAt(
-  line: number,
-  char: number,
-  ctx: CursorContext,
-  ll: (line: number) => LogicalLine | undefined,
-  clsAt: (line: number) => ClassDecl | undefined,
-  memberAt: (line: number) => MemberDecl | undefined,
-): CursorContext | undefined {
-  const logical = ll(line);
-  if (!logical) return undefined;
-  const at: CursorContext = {
-    ...ctx,
-    position: { line, character: char },
-    ll: logical,
-    offset: toOffset(logical, line, char),
-    cls: ctx.cls,
-    member: memberAt(line),
-  };
-  const clsDecl = clsAt(line);
-  if (clsDecl && (!at.cls || at.cls.decl.name !== clsDecl.name)) {
-    at.cls = { decl: clsDecl, layer: ctx.cls?.layer ?? { id: 'local', label: 'local', priority: 0, role: 'source' } };
-  }
-  return at;
 }
 
 /** Un identificador suelto: se resuelve y se traduce a tipo de token, o se deja sin colorear. */
@@ -265,15 +210,13 @@ function classify(
   char: number,
   ctx: CursorContext,
   resolver: Resolver,
-  ll: (line: number) => LogicalLine | undefined,
-  clsAt: (line: number) => ClassDecl | undefined,
-  memberAt: (line: number) => MemberDecl | undefined,
+  walker: ContextWalker,
   consts: Set<string>,
 ): { type: SemanticTokenType; modifiers: SemanticTokenModifier[] } | undefined {
   const lower = word.toLowerCase();
   if (SYSTEM_VARS.has(lower)) return { type: 'variable', modifiers: ['defaultLibrary'] };
 
-  const at = contextAt(line, char, ctx, ll, clsAt, memberAt);
+  const at = walker.at(line, char);
   if (!at) return undefined;
 
   const target = resolver.resolveAt(at);

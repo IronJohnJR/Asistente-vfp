@@ -55,7 +55,6 @@ export function noteDiagnostics(file: FileEntry, lines: string[], s: NoteSetting
     if (s.requireCategory && (!doc.category || !categories.includes(doc.category.toLowerCase()))) {
       out.push({
         code: 'N1',
-        severity: 'warning',
         message: doc.category
           ? `Categoría de NOTE desconocida: [${doc.category}] no es una de las válidas (${s.categories.join(', ')}).`
           : `Falta la categoría del NOTE: tiene que empezar con una de ${s.categories.map((c) => `[${c}]`).join(' ')}.`,
@@ -66,7 +65,6 @@ export function noteDiagnostics(file: FileEntry, lines: string[], s: NoteSetting
     if (doc.deprecated && decl) {
       out.push({
         code: 'N0',
-        severity: 'hint',
         message: `Obsoleto: el NOTE de ${symbolName(decl)} lo marca como [Obsoleto].`,
         range: decl.nameRange,
         tags: [2],
@@ -80,7 +78,6 @@ export function noteDiagnostics(file: FileEntry, lines: string[], s: NoteSetting
     if (missing.length) {
       out.push({
         code: 'N2',
-        severity: 'warning',
         message: `Parámetros sin documentar: "Parametros:" del NOTE de ${symbolName(decl)} no nombra ${missing.join(', ')}.`,
         range: lineRange(lines, first),
         data: { kind: 'noteAddParams', start: first, end: doc.range.end.line, names: missing },
@@ -89,7 +86,6 @@ export function noteDiagnostics(file: FileEntry, lines: string[], s: NoteSetting
     if (extra.length) {
       out.push({
         code: 'N2',
-        severity: 'warning',
         message: `Parámetros que no están en la firma: "Parametros:" del NOTE de ${symbolName(decl)} nombra ${extra.join(', ')}.`,
         range: lineRange(lines, first),
       });
@@ -98,14 +94,12 @@ export function noteDiagnostics(file: FileEntry, lines: string[], s: NoteSetting
     if (ret === 'void' && doc.returns) {
       out.push({
         code: 'N3',
-        severity: 'info',
         message: `"Retorna:" de más: ${symbolName(decl)} está declarado "as Void".`,
         range: lineRange(lines, first),
       });
     } else if (ret && ret !== 'void' && !doc.returns) {
       out.push({
         code: 'N3',
-        severity: 'info',
         message: `Retorno sin documentar: ${symbolName(decl)} devuelve ${decl.returnType} y el NOTE no tiene "Retorna:".`,
         range: lineRange(lines, first),
       });
@@ -117,7 +111,6 @@ export function noteDiagnostics(file: FileEntry, lines: string[], s: NoteSetting
       if (!n.nonAscii) continue;
       out.push({
         code: 'N5',
-        severity: 'info',
         message: 'Caracteres fuera de ASCII: la convención pide que el NOTE sea ASCII puro.',
         range: lineRange(lines, n.range.start.line),
       });
@@ -131,7 +124,6 @@ export function noteDiagnostics(file: FileEntry, lines: string[], s: NoteSetting
         if (m.kind !== 'method' || m.visibility !== 'public' || m.doc?.source === 'note' || IGNORED_FOR_N6.test(m.name)) continue;
         out.push({
           code: 'N6',
-          severity: 'info',
           message: `Método público sin NOTE: ${c.name}.${m.name} es público en una clase con descendientes.`,
           range: m.nameRange,
           data: { kind: 'generateNote', line: m.range.start.line },

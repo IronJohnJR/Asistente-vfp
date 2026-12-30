@@ -148,9 +148,6 @@ function checkMember(member: MemberDecl, lines: string[], scanned: ReturnType<ty
       avisadas.add(lower);
       out.push({
         range: { start: toPosition(ll, a.start), end: toPosition(ll, a.end) },
-        // Información, no advertencia: en VFP la asignación es válida y crea la variable. Lo que se
-        // señala es el riesgo (un nombre mal escrito, una variable que se escapa), no un error.
-        severity: 'info',
         code: UNDECLARED_VARIABLE,
         message: `Variable no declarada: ${a.name} no está en local, lparameters ni parameters del método.`,
         data: { kind: 'addLocal', name: a.name, ...donde() } satisfies AddLocalData,

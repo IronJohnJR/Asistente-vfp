@@ -2,7 +2,7 @@
   "name": "asistente-vfp",
   "displayName": "Asistente VFP",
   "description": "Navegación semántica, ayuda contextual y docstrings NOTE para Visual FoxPro (.prg).",
-  "version": "0.3.1",
+  "version": "0.4.1",
   "publisher": "juan-rossano",
   "author": "Juan Rossano",
   "icon": "images/icon.png",
@@ -122,20 +122,668 @@
           "default": true,
           "markdownDescription": "Si un método no tiene `NOTE`, mostrar en el hover los comentarios `*`, `*!*` o `&&` que están justo encima."
         },
+        "vfp.diagnostics.rules": {
+          "type": "object",
+          "default": {},
+          "markdownDescription": "Severidad de cada regla de diagnóstico, por código. El valor es una severidad —`off`, `hint`, `information`, `warning` o `error`— o un objeto `{ \"severity\": … }` con las opciones de la regla. Lo que no se nombra acá usa la severidad por defecto. Gana sobre las opciones viejas `vfp.note.*` y `vfp.diagnostics.*`.",
+          "properties": {
+            "D1": {
+              "markdownDescription": "**NOTE huérfano** — convención NOTE. Por defecto: `warning`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "D2": {
+              "markdownDescription": "**Comentario terminado en ';'** — sintaxis. Por defecto: `error`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "N0": {
+              "markdownDescription": "**Declaración marcada [Obsoleto]** — convención NOTE. Por defecto: `hint`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "N1": {
+              "markdownDescription": "**NOTE sin categoría válida** — convención NOTE. Por defecto: `off` (la enciende su opción vieja).",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "N2": {
+              "markdownDescription": "**\"Parametros:\" no coincide con la firma** — convención NOTE. Por defecto: `warning`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "N3": {
+              "markdownDescription": "**\"Retorna:\" incoherente con el tipo de retorno** — convención NOTE. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "N4": {
+              "markdownDescription": "**NOTE dentro del cuerpo** — convención NOTE. Por defecto: `warning`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "N5": {
+              "markdownDescription": "**Caracteres fuera de ASCII en el NOTE** — convención NOTE. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "N6": {
+              "markdownDescription": "**Método público de una clase base sin NOTE** — convención NOTE. Por defecto: `off` (la enciende su opción vieja).",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "N7": {
+              "markdownDescription": "**Uso de algo marcado [Obsoleto]** — convención NOTE. Por defecto: `hint`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "T1": {
+              "markdownDescription": "**Tipo de argumento distinto del AS del parámetro** — tipos. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "argTypeMismatch": {
+              "markdownDescription": "**Tipo de argumento distinto del AS del parámetro** — tipos. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ],
+              "markdownDeprecationMessage": "Se llama `T1`."
+            },
+            "T2": {
+              "markdownDescription": "**Tipo asignado distinto del AS de la variable** — tipos. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "A1": {
+              "markdownDescription": "**Más argumentos que parámetros en dodefault()** — herencia. Por defecto: `warning`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "L1": {
+              "markdownDescription": "**Variable no declarada** — variables. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "L2": {
+              "markdownDescription": "**Variable local sin usar** — variables. Por defecto: `hint`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "S138": {
+              "markdownDescription": "**Método más largo que el máximo configurado** — estilo. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    },
+                    "max": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "default": 100,
+                      "description": "Máximo de líneas de código por método, sin contar blancos, comentarios ni bloques TEXT."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "S134": {
+              "markdownDescription": "**Condicionales anidadas más profundo que el máximo configurado** — estilo. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    },
+                    "max": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "default": 4,
+                      "description": "Niveles de condicionales (`if`, `do case`) que se pueden anidar antes de avisar."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "S1": {
+              "markdownDescription": "**Supresión sin código** — sintaxis. Por defecto: `information`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            }
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "hint",
+                  "information",
+                  "warning",
+                  "error"
+                ]
+              },
+              {
+                "type": "object"
+              }
+            ]
+          }
+        },
         "vfp.diagnostics.undeclaredVariables": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Avisar cuando un método asigna a una variable que no declaró. Solo se miran los nombres con la convención de Visual FoxPro (`lcTexto`, `tnValor`). Código `L1`."
+          "markdownDescription": "Avisar cuando un método asigna a una variable que no declaró. Solo se miran los nombres con la convención de Visual FoxPro (`lcTexto`, `tnValor`). Código `L1`.",
+          "markdownDeprecationMessage": "Reemplazada por `vfp.diagnostics.rules`: `{ \"L1\": \"off\" }`. Sigue valiendo, pero `vfp.diagnostics.rules` le gana."
         },
         "vfp.diagnostics.dodefaultArguments": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Advertir cuando un `dodefault()` pasa más argumentos que los que recibe el método del padre: pasar de más da error en tiempo de ejecución. Código `A1`."
+          "markdownDescription": "Advertir cuando un `dodefault()` pasa más argumentos que los que recibe el método del padre: pasar de más da error en tiempo de ejecución. Código `A1`.",
+          "markdownDeprecationMessage": "Reemplazada por `vfp.diagnostics.rules`: `{ \"A1\": \"off\" }`. Sigue valiendo, pero `vfp.diagnostics.rules` le gana."
         },
         "vfp.diagnostics.argumentTypes": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Avisar, como información, cuando un argumento no coincide con el `AS` del parámetro (literales y variables con `AS` del método; solo llamadas resueltas sin heurística). Código `argTypeMismatch`."
+          "markdownDescription": "Avisar, como información, cuando un argumento no coincide con el `AS` del parámetro (literales y variables con `AS` del método; solo llamadas resueltas sin heurística). Código `argTypeMismatch`.",
+          "markdownDeprecationMessage": "Reemplazada por `vfp.diagnostics.rules`: `{ \"T1\": \"off\" }`. Sigue valiendo, pero `vfp.diagnostics.rules` le gana."
         },
         "vfp.features.documentSymbols": {
           "type": "boolean",
@@ -186,17 +834,20 @@
         "vfp.note.requireCategory": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Exigir que cada `NOTE` empiece con una categoría de `vfp.note.categories`. Código `N1`."
+          "markdownDescription": "Exigir que cada `NOTE` empiece con una categoría de `vfp.note.categories`. Código `N1`.",
+          "markdownDeprecationMessage": "Reemplazada por `vfp.diagnostics.rules`: `{ \"N1\": \"off\" }`. Sigue valiendo, pero `vfp.diagnostics.rules` le gana."
         },
         "vfp.note.checkAscii": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Avisar cuando un `NOTE` tiene caracteres fuera de ASCII. Código `N5`."
+          "markdownDescription": "Avisar cuando un `NOTE` tiene caracteres fuera de ASCII. Código `N5`.",
+          "markdownDeprecationMessage": "Reemplazada por `vfp.diagnostics.rules`: `{ \"N5\": \"off\" }`. Sigue valiendo, pero `vfp.diagnostics.rules` le gana."
         },
         "vfp.note.requireOnPublicMethods": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Pedir `NOTE` en los métodos públicos de una clase que tiene descendientes. Código `N6`."
+          "markdownDescription": "Pedir `NOTE` en los métodos públicos de una clase que tiene descendientes. Código `N6`.",
+          "markdownDeprecationMessage": "Reemplazada por `vfp.diagnostics.rules`: `{ \"N6\": \"off\" }`. Sigue valiendo, pero `vfp.diagnostics.rules` le gana."
         },
         "vfp.trace.server": {
           "type": "string",

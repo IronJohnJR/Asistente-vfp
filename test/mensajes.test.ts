@@ -9,9 +9,17 @@ import { Resolver } from '../src/core/features/resolve';
 import { noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from '../src/core/features/noteDiagnostics';
 import { argumentDiagnostics } from '../src/core/features/argumentTypes';
 import { undeclaredVariableDiagnostics } from '../src/core/features/undeclaredVariables';
+import { suppressionsOf } from '../src/core/features/suppressions';
+import { deprecatedUseDiagnostics } from '../src/core/features/deprecatedUses';
+import { unusedLocalDiagnostics } from '../src/core/features/unusedLocals';
+import { longMethodDiagnostics } from '../src/core/features/methodLength';
+import { deepNestingDiagnostics } from '../src/core/features/nesting';
+import { buildCursorContext } from '../src/core/features/resolve';
 import type { ParseDiagnostic } from '../src/core/model';
+import { toLspDiagnostic } from '../src/core/features/diagnostics';
 import type { HostApi, VfpPlugin } from '../src/core/plugin';
-import { FIXTURES } from './helpers';
+import { CORE_RULES, RuleRegistry } from '../src/core/features/rules';
+import { coreRuleContext, FIXTURES } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'ws', priority: 0, role: 'source' };
 const index = new SymbolIndex();
@@ -47,6 +55,28 @@ beforeAll(() => {
   }
   // D1 tampoco: todos los NOTE huérfanos de los fixtures están dentro de un cuerpo, así que son N4.
   corpus.push({ uri: 'file:///c:/mensajes/Suelto.prg', text: 'NOTE\t[Contrato] Un NOTE que no documenta nada.\r\n\r\nlcSuelto = 1\r\n' });
+  // L2 tampoco: las locales de los fixtures se usan todas.
+  corpus.push({ uri: 'file:///c:/mensajes/Sobra.prg', text: 'function Sobrante\r\n\tlocal lcUsada, lcQueSobra\r\n\tlcUsada = 1\r\n\treturn lcUsada\r\nendfunc\r\n' });
+  // S1 tampoco: ningún fixture tiene directivas de supresión.
+  corpus.push({ uri: 'file:///c:/mensajes/Callado.prg', text: '* vfp-disable-next-line\r\nlcAlgo = 1\r\n' });
+  // S138 tampoco: ningún fixture tiene un método de más de 100 líneas de código, y no vale la pena
+  // guardar uno que sí.
+  corpus.push({
+    uri: 'file:///c:/mensajes/Larga.prg',
+    text: ['function Interminable', ...Array.from({ length: 120 }, (_, i) => `\tlnX = ${i}`), 'endfunc', ''].join('\r\n'),
+  });
+  // S134 tampoco: ningún fixture anida condicionales tan hondo.
+  corpus.push({
+    uri: 'file:///c:/mensajes/Anidada.prg',
+    text: [
+      'function Enredada',
+      ...Array.from({ length: 5 }, (_, i) => `${'\t'.repeat(i + 1)}if lnX = ${i}`),
+      '\t\t\t\t\t\tlnY = 1',
+      ...Array.from({ length: 5 }, (_, i) => `${'\t'.repeat(5 - i)}endif`),
+      'endfunc',
+      '',
+    ].join('\r\n'),
+  });
   // A1 no sale de ningún fixture: el marcador de Hija.prg es justamente para escribir el caso.
   const hija = path.join(FIXTURES, 'herencia', 'Hija.prg');
   corpus.push({
@@ -65,12 +95,18 @@ function diagnosticosDe(c: Caso): ParseDiagnostic[] {
   return [
     ...reclassifyNoteDiagnostics(parsed.diagnostics, parsed),
     ...noteDiagnostics({ uri: c.uri, parsed, layer: WS }, lines, NOTE, index),
-    ...argumentDiagnostics(c.uri, c.text, parsed, index, resolver, WS, { types: true, dodefaultArguments: true }),
+    ...argumentDiagnostics(c.uri, c.text, parsed, index, resolver, WS, { types: true, dodefaultArguments: true, assignments: true }),
     ...undeclaredVariableDiagnostics(c.uri, c.text, parsed, api),
+    ...unusedLocalDiagnostics(c.uri, c.text, parsed, api),
+    ...longMethodDiagnostics(c.uri, c.text, parsed, api),
+    ...deepNestingDiagnostics(c.uri, c.text, parsed, api),
+    ...deprecatedUseDiagnostics(buildCursorContext(c.uri, c.text, parsed, { line: 0, character: 0 }, index, WS), resolver),
+    ...suppressionsOf(lines).diagnostics,
   ];
 }
 
 const todos = (): ParseDiagnostic[] => corpus.flatMap(diagnosticosDe);
+const codigosEmitidos = (): string[] => [...new Set(todos().map((d) => d.code))].sort();
 
 /**
  * P2.5: el formato de los mensajes. Vale para los que ya están y para los que vengan: una regla nueva
@@ -98,19 +134,30 @@ describe('P2.5: formato de los mensajes de diagnóstico', () => {
   });
 
   it('el corpus cubre todas las reglas del núcleo', () => {
-    expect([...new Set(todos().map((d) => d.code))].sort()).toEqual([
-      'A1',
-      'D1',
-      'D2',
-      'L1',
-      'N0',
-      'N1',
-      'N2',
-      'N3',
-      'N4',
-      'N5',
-      'N6',
-      'argTypeMismatch',
-    ]);
+    expect(codigosEmitidos()).toEqual(['A1', 'D1', 'D2', 'L1', 'L2', 'N0', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'N7', 'S1', 'S134', 'S138', 'T1', 'T2']);
+  });
+});
+
+/**
+ * P3.1: el registro y lo que se emite tienen que decir lo mismo. Es la verificación que pide la spec, y
+ * va acá porque el corpus del guardián de P2.5 ya junta todos los diagnósticos que el núcleo sabe emitir.
+ */
+describe('P3.1: el registro de reglas y lo que se emite', () => {
+  it('cada código emitido está registrado, y cada regla del registro se emite', () => {
+    const registro = new RuleRegistry(CORE_RULES);
+    const emitidos = codigosEmitidos();
+    for (const code of emitidos) expect(registro.has(code), `${code} no está en el registro`).toBe(true);
+    expect(CORE_RULES.map((r) => r.code).sort()).toEqual(emitidos);
+  });
+
+  it('la severidad y el link salen del registro', () => {
+    const ctx = coreRuleContext();
+    for (const d of todos()) {
+      const lsp = toLspDiagnostic(d, undefined, ctx)!;
+      expect(lsp, `${d.code} no se publicó`).toBeDefined();
+      expect(lsp.codeDescription!.href, `${d.code} sin link`).toBe(
+        `https://ejemplo.test/README.md#${ctx.rules.get(d.code)!.docAnchor}`,
+      );
+    }
   });
 });

@@ -5,9 +5,14 @@ import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
 import { scanRoots } from '../src/core/index/workspaceScanner';
 import { buildCursorContext, Resolver } from '../src/core/features/resolve';
 import { semanticTokens } from '../src/core/features/semanticTokens';
+import { deprecatedUseDiagnostics } from '../src/core/features/deprecatedUses';
+import { unusedLocalDiagnostics } from '../src/core/features/unusedLocals';
+import { longMethodDiagnostics } from '../src/core/features/methodLength';
+import { deepNestingDiagnostics } from '../src/core/features/nesting';
 import { foldingRanges } from '../src/core/features/folding';
 import { completion, templateCompletion } from '../src/core/features/completion';
-import { argumentDiagnostics, DODEFAULT_ARITY } from '../src/core/features/argumentTypes';
+import { argumentDiagnostics, ASSIGN_TYPE_MISMATCH, DODEFAULT_ARITY } from '../src/core/features/argumentTypes';
+import { readOnlyReason } from '../src/core/features/rename';
 import { undeclaredVariableDiagnostics } from '../src/core/features/undeclaredVariables';
 import { parsePrg } from '../src/core/parser/prgParser';
 import { readPrgSync } from '../src/core/text/encoding';
@@ -258,15 +263,41 @@ describe.skipIf(!root)('bench', () => {
       const text = readPrgSync(f.path);
       const parsed = parsePrg(text, f.uri);
       const t0 = Date.now();
-      const d = argumentDiagnostics(f.uri, text, parsed, index, resolver, LAYER, { types: true, dodefaultArguments: true });
+      const d = argumentDiagnostics(f.uri, text, parsed, index, resolver, LAYER, { types: true, dodefaultArguments: true, assignments: true });
       const ms = Date.now() - t0;
       peor = Math.max(peor, ms);
       const a1 = d.filter((x) => x.code === DODEFAULT_ARITY).length;
-      console.log(`${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  argumentos ${ms} ms  (${d.length} avisos, ${a1} de A1)`);
+      const t2 = d.filter((x) => x.code === ASSIGN_TYPE_MISMATCH).length;
+      console.log(`${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  argumentos ${ms} ms  (${d.length} avisos, ${a1} de A1, ${t2} de T2)`);
     }
     console.log(`peor caso: ${peor} ms (presupuesto de diagnósticos al editar: 300 ms)`);
     expect(peor).toBeLessThanOrEqual(300);
     expect(archivos.length).toBeGreaterThan(0);
+
+    const api = { plugins: () => [], index } as unknown as HostApi;
+    // P3.6: cuántos avisos de cada regla salen en todo el repo, que es lo que dice si se puede dejar
+    // encendida por defecto. Se mide sobre los mismos archivos que ve el análisis del workspace.
+    const todos = [...index.allFiles()]
+      .map((e) => ({ uri: e.uri, path: decodeURIComponent(e.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' ')) }))
+      .filter((e) => !readOnlyReason(e.uri, api));
+    const cuenta = new Map<string, number>();
+    const conAviso = new Map<string, number>();
+    const t0 = Date.now();
+    for (const e of todos) {
+      let d;
+      try {
+        const text = readPrgSync(e.path);
+        d = argumentDiagnostics(e.uri, text, parsePrg(text, e.uri), index, resolver, LAYER, { types: true, dodefaultArguments: true, assignments: true });
+      } catch {
+        continue;
+      }
+      for (const code of new Set(d.map((x) => x.code))) conAviso.set(code, (conAviso.get(code) ?? 0) + 1);
+      for (const x of d) cuenta.set(x.code, (cuenta.get(x.code) ?? 0) + 1);
+    }
+    for (const [code, n] of [...cuenta].sort()) {
+      console.log(`${code} en todo el repo: ${n} avisos en ${conAviso.get(code)} de ${todos.length} archivos`);
+    }
+    console.log(`recorrido completo: ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   }, 600_000);
 
   /**
@@ -319,6 +350,71 @@ describe.skipIf(!root)('bench', () => {
       if (d.length) conAviso++;
     }
     console.log(`L1 en todo el repo: ${avisos} avisos en ${conAviso} de ${archivos.length} archivos`);
+    expect(archivos.length).toBeGreaterThan(0);
+  }, 600_000);
+
+  /**
+   * P3.4: estas reglas corren en cada recálculo de diagnósticos, así que entran en el
+   * presupuesto de «al editar» (300 ms). N7 resuelve identificadores, que es lo caro: el filtro del
+   * índice (`maybeDeprecated`) tiene que dejar afuera casi todos antes de pagar la resolución.
+   */
+  it('usos obsoletos (N7), locales sin usar (L2), métodos largos (S138) y anidamiento (S134) en los archivos más grandes', async () => {
+    const index = new SymbolIndex();
+    await scanRoots([{ path: root!, layer: LAYER }], index, SCAN);
+    const resolver = new Resolver(index, () => [], () => ({}) as HostApi);
+    const api = { plugins: () => [], index } as unknown as HostApi;
+
+    const archivos = [...index.allFiles()]
+      .map((f) => {
+        const p = decodeURIComponent(f.uri.replace(/^file:\/\/\//, '').replace(/%20/g, ' '));
+        let size = 0;
+        try {
+          size = fs.statSync(p).size;
+        } catch {
+          /* fuera del disco: se saltea */
+        }
+        return { uri: f.uri, path: p, size };
+      })
+      .filter((f) => f.size > 0 && f.size <= SCAN.maxFileSizeKB * 1024)
+      .sort((a, b) => b.size - a.size);
+
+    let peorN7 = 0;
+    let peorL2 = 0;
+    let peorS138 = 0;
+    let peorS134 = 0;
+    for (const f of archivos.slice(0, 5)) {
+      const text = readPrgSync(f.path);
+      const parsed = parsePrg(text, f.uri);
+
+      const t0 = Date.now();
+      const l2 = unusedLocalDiagnostics(f.uri, text, parsed, api);
+      const msL2 = Date.now() - t0;
+
+      const t1 = Date.now();
+      const ctx = buildCursorContext(f.uri, text, parsed, { line: 0, character: 0 }, index, LAYER);
+      const n7 = deprecatedUseDiagnostics(ctx, resolver);
+      const msN7 = Date.now() - t1;
+
+      const t2 = Date.now();
+      const s138 = longMethodDiagnostics(f.uri, text, parsed, api);
+      const msS138 = Date.now() - t2;
+
+      const t3 = Date.now();
+      const s134 = deepNestingDiagnostics(f.uri, text, parsed, api);
+      const msS134 = Date.now() - t3;
+
+      peorL2 = Math.max(peorL2, msL2);
+      peorN7 = Math.max(peorN7, msN7);
+      peorS138 = Math.max(peorS138, msS138);
+      peorS134 = Math.max(peorS134, msS134);
+      console.log(
+        `${path.basename(f.path)}  ${(f.size / 1024).toFixed(0)} KB  L2 ${msL2} ms (${l2.length})  N7 ${msN7} ms (${n7.length})  S138 ${msS138} ms (${s138.length})  S134 ${msS134} ms (${s134.length})`,
+      );
+    }
+    console.log(
+      `peor caso: L2 ${peorL2} ms, N7 ${peorN7} ms, S138 ${peorS138} ms, S134 ${peorS134} ms (presupuesto al editar: 300 ms)`,
+    );
+    expect(peorL2 + peorN7 + peorS138 + peorS134).toBeLessThanOrEqual(300);
     expect(archivos.length).toBeGreaterThan(0);
   }, 600_000);
 });

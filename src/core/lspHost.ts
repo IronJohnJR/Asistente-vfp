@@ -5,10 +5,18 @@
  * Copyright (c) 2026 Juan Rossano. */
 
 import * as path from 'path';
-import { ErrorCodes, ResponseError, type Connection, type InitializeResult, type ServerCapabilities } from 'vscode-languageserver';
+import {
+  ErrorCodes,
+  ResponseError,
+  type CancellationToken,
+  type Connection,
+  type InitializeResult,
+  type ProgressToken,
+  type ServerCapabilities,
+} from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { CodeAction, Diagnostic } from 'vscode-languageserver-types';
-import { ParsedFile } from './model';
+import { ParseDiagnostic, ParsedFile } from './model';
 import { FileEntry, LayerInfo, SymbolIndex } from './index/symbolIndex';
 import { headersOnlyMatcher, parseFile, ParseCache, scanRoots, ScanOptions } from './index/workspaceScanner';
 import { DEFAULT_CALL_NAMES, parsePrg } from './parser/prgParser';
@@ -34,12 +42,18 @@ import { incomingCalls, outgoingCalls, prepareCallHierarchy } from './features/c
 import { inlayHints } from './features/inlayHints';
 import { codeLenses, SHOW_LOCATIONS_COMMAND } from './features/codeLens';
 import { foldingRanges } from './features/folding';
-import { prepareRename, renameEdits, renameWarning, RenameError } from './features/rename';
+import { prepareRename, readOnlyReason, renameEdits, renameWarning, RenameError } from './features/rename';
+import { DEFAULT_MAX_METHOD_LINES, LONG_METHOD, longMethodDiagnostics } from './features/methodLength';
+import { DEEP_NESTING, DEFAULT_MAX_NESTING, deepNestingDiagnostics } from './features/nesting';
 import { selectionRanges } from './features/selectionRange';
 import { nativeSignature } from './data/nativeFunctions';
 import { completion, resolveCompletionItem } from './features/completion';
 import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from './features/noteDiagnostics';
-import { addLocalFix, removeSemicolonFix, toLspDiagnostic } from './features/diagnostics';
+import { addLocalFix, removeSemicolonFix, toLspDiagnostic, type RuleContext } from './features/diagnostics';
+import { CORE_RULES, RuleRegistry, settingAt } from './features/rules';
+import { DEFAULT_SUPPRESS_PREFIX, suppressFix, suppressionsOf } from './features/suppressions';
+import { deprecatedUseDiagnostics } from './features/deprecatedUses';
+import { removeLocalFix, unusedLocalDiagnostics } from './features/unusedLocals';
 import { argumentDiagnostics } from './features/argumentTypes';
 import { undeclaredVariableDiagnostics } from './features/undeclaredVariables';
 import { encodeTokens, semanticTokens, SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, tokensDelta } from './features/semanticTokens';
@@ -55,12 +69,6 @@ export interface CoreSettings {
   maxFileSizeKB: number;
   fallbackComments: boolean;
   documentSymbols: boolean;
-  /** Advertir cuando el tipo de un argumento no coincide con el `AS` del parámetro. */
-  argumentTypes: boolean;
-  /** Advertir cuando un `dodefault()` pasa más argumentos que los que recibe el método del padre (A1). */
-  dodefaultArguments: boolean;
-  /** Avisar cuando un método asigna a una variable que no declaró (L1). */
-  undeclaredVariables: boolean;
   /** Colorear por significado encima de la gramática TextMate. */
   semanticTokens: boolean;
   /** Incluir en Find References los usos de receptor desconocido, al final de la lista. */
@@ -71,8 +79,11 @@ export interface CoreSettings {
   inlayHintParameterNames: boolean;
   /** CodeLens de subclases y overrides. */
   codeLens: boolean;
-  /** Reglas de la convención `NOTE` (N0–N6) y categorías de la plantilla `funcnote`. */
-  note: NoteSettings;
+  /**
+   * Categorías válidas al principio de un `NOTE`, y de la plantilla `funcnote`. Si se exige una, y las
+   * demás reglas de la convención, lo dice el registro de reglas (P3.2), no esto.
+   */
+  noteCategories: string[];
   /** Traza de tiempos en el canal de log del servidor. */
   trace: TraceMode;
 }
@@ -85,6 +96,38 @@ export interface HostOptions {
   requestPrefix?: string;
   name?: string;
   diagnosticSource?: string;
+  /**
+   * URL del README de esta distribución, para que el código de cada aviso sea un link a su regla.
+   * Sin ella no se emite `codeDescription`.
+   */
+  docBaseUrl?: string;
+  /**
+   * Prefijos que valen en los comentarios de supresión (`* <prefijo>-disable-next-line T1`). El del
+   * núcleo, `vfp`, vale siempre; el primero de la lista es el que escriben los quick fixes.
+   */
+  suppressPrefixes?: string[];
+}
+
+/** El README del núcleo. Una distribución que lo incluya pasa el suyo en `docBaseUrl`. */
+const DEFAULT_DOC_URL = 'https://github.com/IronJohnJR/Asistente-vfp/blob/main/README.md';
+
+/** Lo que devuelve «Analizar workspace». */
+export interface AnalyzeResult {
+  files: number;
+  diagnostics: number;
+  /** Los que el índice no parsea enteros, o que no se pudieron leer. */
+  skipped: number;
+  ms: number;
+  /** El usuario lo cortó: lo ya publicado queda, el resto no se analizó. */
+  cancelled: boolean;
+}
+
+/** Lo que el cliente manda en `<prefijo>/analyze` para ver el avance y poder cortarlo. */
+export interface AnalyzeOptions {
+  /** Token de progreso creado por el cliente; sin él no se informa avance. */
+  workDoneToken?: ProgressToken;
+  /** Token de cancelación de la request. */
+  token?: CancellationToken;
 }
 
 export const WORKSPACE_LAYER: LayerInfo = { id: 'workspace', label: 'Workspace', priority: 0, role: 'source', quality: 'fuente' };
@@ -114,18 +157,8 @@ export function activeFolderIndex(folders: string[], workspaceFile: string | und
 }
 
 function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSettings {
-  const get = <T>(key: string, def: T): T => {
-    if (!raw) return def;
-    // Acepta tanto claves planas ("index.headersOnly") como anidadas.
-    if (key in raw) return raw[key] as T;
-    const parts = key.split('.');
-    let cur: unknown = raw;
-    for (const p of parts) {
-      if (cur && typeof cur === 'object' && p in (cur as Record<string, unknown>)) cur = (cur as Record<string, unknown>)[p];
-      else return def;
-    }
-    return cur as T;
-  };
+  // Acepta tanto claves planas ("index.headersOnly") como anidadas; lo mismo que usa el registro.
+  const get = <T>(key: string, def: T): T => settingAt(raw, key, def);
   return {
     extraRoots: get('extraRoots', [] as string[]),
     downstreamRoots: get('downstreamRoots', [] as string[]),
@@ -134,26 +167,20 @@ function readCoreSettings(raw: Record<string, unknown> | undefined): CoreSetting
     maxFileSizeKB: get('index.maxFileSizeKB', 512),
     fallbackComments: get('docstring.fallbackComments', true),
     documentSymbols: get('features.documentSymbols', true),
-    argumentTypes: get('diagnostics.argumentTypes', true),
-    dodefaultArguments: get('diagnostics.dodefaultArguments', true),
-    undeclaredVariables: get('diagnostics.undeclaredVariables', true),
     semanticTokens: get('semanticTokens.enabled', true),
     referencesIncludeHeuristic: get('references.includeHeuristic', true),
     inlayHintTypes: get('inlayHints.types', true),
     inlayHintParameterNames: get('inlayHints.parameterNames', false),
     codeLens: get('codeLens.enabled', true),
-    note: {
-      categories: get('note.categories', [] as string[]),
-      requireCategory: get('note.requireCategory', false),
-      checkAscii: get('note.checkAscii', true),
-      requireOnPublicMethods: get('note.requireOnPublicMethods', false),
-    },
+    noteCategories: get('note.categories', [] as string[]),
     trace: readTraceMode(get('trace', 'off')),
   };
 }
 
 export class LspHost {
   readonly index = new SymbolIndex();
+  /** Las reglas de este host: las del núcleo, más las que sumen los plugins al registrarse. */
+  readonly rules = new RuleRegistry(CORE_RULES);
   readonly resolver: Resolver;
   readonly api: HostApi;
   readonly tracer: Tracer;
@@ -161,6 +188,15 @@ export class LspHost {
   private readonly section: string;
   private readonly prefix: string;
   private readonly source: string;
+  private readonly ruleContext: RuleContext;
+  /** Prefijos de las directivas de supresión; el primero es el que escribe el quick fix. */
+  private readonly suppressPrefixes: string[];
+  /**
+   * Lo que publicó «Analizar workspace» (P3.5), por archivo. Se guarda para poder devolverlo cuando
+   * alguien abre uno de esos archivos y lo cierra: sin esto, cerrar un archivo le vacía los avisos y
+   * el panel va perdiendo filas sin que nadie lo haya pedido.
+   */
+  private readonly analyzed = new Map<string, Diagnostic[]>();
   private documents = new Map<string, TextDocument>();
   private parsedByVersion = new Map<string, { version: number; parsed: ParsedFile }>();
   /** Último resultado de `semanticTokens/full` por documento, para responder `/full/delta`. */
@@ -190,12 +226,16 @@ export class LspHost {
     this.section = options.configSection ?? 'vfp';
     this.prefix = options.requestPrefix ?? 'asistenteVfp';
     this.source = options.diagnosticSource ?? 'Asistente VFP';
+    this.ruleContext = { rules: this.rules, docBaseUrl: options.docBaseUrl ?? DEFAULT_DOC_URL };
+    // El prefijo del núcleo vale siempre, además del que traiga la distribución.
+    this.suppressPrefixes = [...new Set([...(options.suppressPrefixes ?? []), DEFAULT_SUPPRESS_PREFIX])];
     this.resolver = new Resolver(this.index, () => this.plugins, () => this.api);
     this.tracer = new Tracer((m) => connection.console.log(m));
     this.api = {
       connection,
       index: this.index,
       resolver: this.resolver,
+      rules: this.rules,
       plugins: () => this.plugins,
       settings: () => this.rawSettings,
       workspaceRoots: () => this.workspaceFolders,
@@ -307,7 +347,8 @@ export class LspHost {
       this.documents.delete(uri);
       this.tokensByUri.delete(uri);
       this.parsedByVersion.delete(uri);
-      c.sendDiagnostics({ uri: p.textDocument.uri, diagnostics: [] });
+      // Si el workspace está analizado, el archivo conserva lo que dijo el análisis.
+      c.sendDiagnostics({ uri: p.textDocument.uri, diagnostics: this.analyzed.get(normalizeUri(p.textDocument.uri)) ?? [] });
       if (uri.startsWith('file:')) await this.refreshFromDisk(uri);
     });
     c.onDidChangeWatchedFiles(async (p) => {
@@ -414,7 +455,7 @@ export class LspHost {
     c.onCompletion(
       t('completion', async (p) => {
         const ctx = await this.cursorContext(p.textDocument.uri, p.position);
-        return ctx ? completion(ctx, { noteCategories: this.settings.note.categories }, this.api) : { isIncomplete: false, items: [] };
+        return ctx ? completion(ctx, { noteCategories: this.settings.noteCategories }, this.api) : { isIncomplete: false, items: [] };
       }),
     );
     // La doc (NOTE) se arma recién para el ítem que el usuario mira: la lista puede traer cientos.
@@ -529,10 +570,14 @@ export class LspHost {
           if (fix) actions.push(fix);
           const local = addLocalFix(p.textDocument.uri, d, text?.includes('\r\n') ? '\r\n' : '\n');
           if (local) actions.push(local);
+          const callar = suppressFix(p.textDocument.uri, d, lines, this.suppressPrefixes[0], text?.includes('\r\n') ? '\r\n' : '\n');
+          if (callar) actions.push(callar);
+          const quitar = removeLocalFix(p.textDocument.uri, d, lines);
+          if (quitar) actions.push(quitar);
         }
         if (text !== undefined) {
           const ctx = await this.cursorContext(uri, p.range.start);
-          actions.push(...noteCodeActions(p.textDocument.uri, p.context.diagnostics, p.range, text, ctx, this.settings.note));
+          actions.push(...noteCodeActions(p.textDocument.uri, p.context.diagnostics, p.range, text, ctx, this.noteSettings()));
         }
         for (const pl of this.plugins) {
           if (pl.codeActions) actions.push(...(await pl.codeActions(p.textDocument.uri, p.context.diagnostics, p.range, this.api)));
@@ -544,6 +589,10 @@ export class LspHost {
       await this.reindex();
       return { files: this.index.fileCount };
     });
+    c.onRequest(`${this.prefix}/analyze`, (params: { workDoneToken?: ProgressToken } | undefined, token: CancellationToken) =>
+      this.analyzeWorkspace({ workDoneToken: params?.workDoneToken, token }),
+    );
+    c.onRequest(`${this.prefix}/clearDiagnostics`, () => ({ files: this.clearAnalysis() }));
     c.onRequest(`${this.prefix}/status`, () => ({
       files: this.index.fileCount,
       classes: this.index.classNames().length,
@@ -564,9 +613,26 @@ export class LspHost {
     } catch {
       this.rawSettings = {};
     }
-    this.settings = readCoreSettings(this.rawSettings[this.section] as Record<string, unknown> | undefined);
+    const seccion = this.rawSettings[this.section] as Record<string, unknown> | undefined;
+    this.settings = readCoreSettings(seccion);
+    // Las severidades por regla (P3.2). Los plugins ya registraron las suyas: `register` corre al
+    // armar la conexión, antes del primer `loadSettings`.
+    this.rules.configure(seccion, (m) => this.connection.console.log(m));
     this.headersGlob = undefined;
     this.tracer.setMode(this.settings.trace);
+  }
+
+  /**
+   * Las reglas de `NOTE` que hay que correr, según el registro. `noteDiagnostics` las recibe como
+   * booleanos porque no sabe de severidades: quién está encendida se decide acá.
+   */
+  private noteSettings(): NoteSettings {
+    return {
+      categories: this.settings.noteCategories,
+      requireCategory: !this.rules.isOff('N1'),
+      checkAscii: !this.rules.isOff('N5'),
+      requireOnPublicMethods: !this.rules.isOff('N6'),
+    };
   }
 
   /** Configuración que, al cambiar, obliga a reindexar. La traza no: solo enciende el cronómetro. */
@@ -670,6 +736,8 @@ export class LspHost {
   }
 
   async reindex(): Promise<void> {
+    // Lo que publicó el análisis quedó viejo: los símbolos cambian y los avisos con ellos.
+    this.clearAnalysis();
     const generation = ++this.indexGeneration;
     const run = async (): Promise<void> => {
       const startedAll = Date.now();
@@ -869,14 +937,97 @@ export class LspHost {
     return this.index.getFile(normalizeUri(uri));
   }
 
+  /**
+   * **Analizar workspace** (P3.5): calcula los diagnósticos de todas las fuentes del índice y los
+   * publica sin abrir los archivos, para ver el estado de un sistema entero en el panel de problemas.
+   *
+   * Qué entra lo deciden dos cosas que ya existen y que el núcleo no tiene que saber nombrar: la capa
+   * del archivo —solo las de `role: 'source'`— y el gancho `readOnly` del plugin, que es el que sabe
+   * cuáles son los generados, los mocks y los stubs. Los que el índice no parsea enteros se saltean:
+   * no se les puede calcular todo, y parsearlos acá multiplicaría el tiempo y la memoria.
+   */
+  async analyzeWorkspace(options: AnalyzeOptions = {}): Promise<AnalyzeResult> {
+    const t0 = Date.now();
+    const candidatos = [...this.index.allFiles()].filter(
+      (f) => f.uri.startsWith('file:') && f.layer.role === 'source' && !readOnlyReason(f.uri, this.api),
+    );
+    // El cliente ya creó la barra y la muestra cancelable: acá solo se le informa el avance. Sin token
+    // (headless, tests) `attachWorkDoneProgress` devuelve un informador que no hace nada.
+    const progress = this.connection.window.attachWorkDoneProgress(options.workDoneToken);
+    progress.begin('Analizando el workspace…', 0, `0/${candidatos.length} archivos`, true);
+    let archivos = 0;
+    let avisos = 0;
+    let saltados = 0;
+    let cortado = false;
+    try {
+      for (let i = 0; i < candidatos.length; i++) {
+        const f = candidatos[i];
+        if (i % 25 === 0) {
+          if (options.token?.isCancellationRequested) {
+            cortado = true;
+            break;
+          }
+          progress.report(Math.round((i / Math.max(candidatos.length, 1)) * 100), `${i}/${candidatos.length} archivos`);
+          // Cede el hilo: un análisis de miles de archivos no puede dejar al servidor sin responder.
+          await new Promise((r) => setImmediate(r));
+        }
+        let diagnostics: Diagnostic[];
+        try {
+          const text = await this.getText(f.uri);
+          if (text === undefined || this.sinModeloCompleto(f.uri, text)) {
+            saltados++;
+            continue;
+          }
+          diagnostics = this.computeDiagnostics(f.uri, text, f.parsed);
+        } catch (e) {
+          this.connection.console.error(`Analizar ${path.basename(uriToPath(f.uri))}: ${(e as Error).message}`);
+          saltados++;
+          continue;
+        }
+        archivos++;
+        avisos += diagnostics.length;
+        // Los abiertos los maneja el recálculo en vivo; acá solo se guarda para cuando se cierren.
+        this.analyzed.set(f.uri, diagnostics);
+        if (!this.documents.has(f.uri)) this.connection.sendDiagnostics({ uri: f.uri, diagnostics });
+      }
+    } finally {
+      progress.done();
+    }
+    const ms = Date.now() - t0;
+    this.tracer.log(
+      `analyze ${formatMs(ms)} ms — ${archivos} archivos, ${avisos} avisos, ${saltados} salteados${cortado ? ', cortado' : ''}`,
+    );
+    return { files: archivos, diagnostics: avisos, skipped: saltados, ms, cancelled: cortado };
+  }
+
+  /** **Limpiar diagnósticos del workspace**: borra lo que publicó el análisis. */
+  clearAnalysis(): number {
+    const n = this.analyzed.size;
+    for (const uri of this.analyzed.keys()) {
+      // Un archivo abierto conserva los suyos: los recalcula el servidor en cada edición.
+      if (!this.documents.has(uri)) this.connection.sendDiagnostics({ uri, diagnostics: [] });
+    }
+    this.analyzed.clear();
+    return n;
+  }
+
   private publishDiagnostics(uri: string): void {
     const doc = this.documents.get(uri);
     if (!doc) return;
+    const parsed = this.parsedFor(uri, true);
+    if (!parsed) return;
+    const diagnostics = this.computeDiagnostics(uri, doc.getText(), parsed);
+    this.connection.sendDiagnostics({ uri: doc.uri, version: doc.version, diagnostics });
+  }
+
+  /**
+   * Todos los diagnósticos de un archivo. Lo usan el recálculo al editar y el análisis del workspace
+   * (P3.5): los dos tienen que dar lo mismo, así que hay un solo lugar donde se calculan.
+   */
+  private computeDiagnostics(uri: string, text: string, parsed: ParsedFile): Diagnostic[] {
     const timing = this.tracer.timing;
     // Con la traza apagada no se toma ningún tiempo.
     const t0 = timing ? this.tracer.now() : 0;
-    const parsed = this.parsedFor(uri, true);
-    if (!parsed) return;
     const tramos: string[] = [];
     let mark = t0;
     const lap = (name: string): void => {
@@ -889,30 +1040,76 @@ export class LspHost {
     const entry: FileEntry = { uri, parsed, layer: this.layerFor(uriToPath(uri)) };
     let base = reclassifyNoteDiagnostics(parsed.diagnostics, parsed);
     for (const pl of this.plugins) if (pl.transformDiagnostics) base = pl.transformDiagnostics(base, entry, this.api);
-    const diagnostics: Diagnostic[] = base.map((d) => toLspDiagnostic(d, this.source));
-    lap('core');
-    const text = doc.getText();
+    const diagnostics: Diagnostic[] = [];
     const lines = splitLines(text);
+    // Las directivas del archivo (P3.3), una sola vez: después se consultan por diagnóstico.
+    const callados = suppressionsOf(lines, this.suppressPrefixes, this.rules);
+    /** Publica el diagnóstico, salvo que su regla esté apagada o suprimida en esa línea. */
+    const push = (d: ParseDiagnostic): void => {
+      if (callados.map.has(d.range.start.line, d.code)) return;
+      const lsp = toLspDiagnostic(d, this.source, this.ruleContext);
+      if (lsp) diagnostics.push(lsp);
+    };
+    for (const d of base) push(d);
+    for (const d of callados.diagnostics) push(d);
+    lap('core');
     try {
-      for (const d of noteDiagnostics(entry, lines, this.settings.note, this.index)) diagnostics.push(toLspDiagnostic(d, this.source));
+      for (const d of noteDiagnostics(entry, lines, this.noteSettings(), this.index)) push(d);
     } catch (e) {
       this.connection.console.error(`NOTE: ${(e as Error).message}`);
     }
     lap('note');
-    const argChecks = { types: this.settings.argumentTypes, dodefaultArguments: this.settings.dodefaultArguments };
-    if (argChecks.types || argChecks.dodefaultArguments) {
+    const argChecks = {
+      types: !this.rules.isOff('T1'),
+      dodefaultArguments: !this.rules.isOff('A1'),
+      assignments: !this.rules.isOff('T2'),
+    };
+    if (argChecks.types || argChecks.dodefaultArguments || argChecks.assignments) {
       try {
-        for (const d of argumentDiagnostics(uri, text, parsed, this.index, this.resolver, entry.layer, argChecks)) {
-          diagnostics.push(toLspDiagnostic(d, this.source));
-        }
+        for (const d of argumentDiagnostics(uri, text, parsed, this.index, this.resolver, entry.layer, argChecks)) push(d);
       } catch (e) {
         this.connection.console.error(`Argumentos: ${(e as Error).message}`);
       }
       lap('argumentos');
     }
-    if (this.settings.undeclaredVariables) {
+    if (!this.rules.isOff('L2')) {
       try {
-        for (const d of undeclaredVariableDiagnostics(uri, text, parsed, this.api)) diagnostics.push(toLspDiagnostic(d, this.source));
+        for (const d of unusedLocalDiagnostics(uri, text, parsed, this.api)) push(d);
+      } catch (e) {
+        this.connection.console.error(`Locales sin usar: ${(e as Error).message}`);
+      }
+      lap('locales');
+    }
+    if (!this.rules.isOff(LONG_METHOD)) {
+      try {
+        const max = this.rules.numberOption(LONG_METHOD, 'max', DEFAULT_MAX_METHOD_LINES);
+        for (const d of longMethodDiagnostics(uri, text, parsed, this.api, max)) push(d);
+      } catch (e) {
+        this.connection.console.error(`Métodos largos: ${(e as Error).message}`);
+      }
+      lap('métodos largos');
+    }
+    if (!this.rules.isOff(DEEP_NESTING)) {
+      try {
+        const max = this.rules.numberOption(DEEP_NESTING, 'max', DEFAULT_MAX_NESTING);
+        for (const d of deepNestingDiagnostics(uri, text, parsed, this.api, max)) push(d);
+      } catch (e) {
+        this.connection.console.error(`Anidamiento: ${(e as Error).message}`);
+      }
+      lap('anidamiento');
+    }
+    if (!this.rules.isOff('N7')) {
+      try {
+        const ctx = buildCursorContext(uri, text, parsed, { line: 0, character: 0 }, this.index, entry.layer);
+        for (const d of deprecatedUseDiagnostics(ctx, this.resolver)) push(d);
+      } catch (e) {
+        this.connection.console.error(`Obsoletos: ${(e as Error).message}`);
+      }
+      lap('obsoletos');
+    }
+    if (!this.rules.isOff('L1')) {
+      try {
+        for (const d of undeclaredVariableDiagnostics(uri, text, parsed, this.api)) push(d);
       } catch (e) {
         this.connection.console.error(`Variables: ${(e as Error).message}`);
       }
@@ -920,18 +1117,18 @@ export class LspHost {
     }
     for (const pl of this.plugins) {
       try {
-        for (const d of pl.diagnose?.(entry, { text, lines }, this.api) ?? []) diagnostics.push(toLspDiagnostic(d, this.source));
+        for (const d of pl.diagnose?.(entry, { text, lines }, this.api) ?? []) push(d);
       } catch (e) {
         this.connection.console.error(`${pl.id}: ${(e as Error).message}`);
       }
       lap(pl.id);
     }
-    this.connection.sendDiagnostics({ uri: doc.uri, version: doc.version, diagnostics });
     if (timing) {
       this.tracer.log(
         `diagnostics ${formatMs(this.tracer.since(t0))} ms ${path.basename(uriToPath(uri))} — ${tramos.join(', ')} · ${diagnostics.length} avisos`,
       );
     }
+    return diagnostics;
   }
 }
 

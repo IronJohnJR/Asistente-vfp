@@ -26,7 +26,7 @@ import {
  */
 
 /** Tipos estándar de VS Code, para que los temas los coloreen sin configuración. */
-export const SEMANTIC_TOKEN_TYPES = ['class', 'method', 'property', 'variable', 'parameter', 'function'] as const;
+export const SEMANTIC_TOKEN_TYPES = ['class', 'method', 'property', 'variable', 'parameter', 'function', 'comment'] as const;
 export const SEMANTIC_TOKEN_MODIFIERS = ['declaration', 'readonly', 'deprecated', 'defaultLibrary'] as const;
 
 export type SemanticTokenType = (typeof SEMANTIC_TOKEN_TYPES)[number];
@@ -135,8 +135,17 @@ export function semanticTokens(ctx: CursorContext, resolver: Resolver, range?: R
   const out: SemToken[] = [];
   for (let line = from; line <= to; line++) {
     const s = ctx.scanned[line];
-    if (!s || s.isComment || s.isText) continue;
+    if (!s || s.isText) continue;
     const text = ctx.lines[line] ?? '';
+    if (s.isComment) {
+      // Las líneas que siguen a un comentario terminado en `;` también son comentario, y no todas las
+      // gramáticas lo saben: la de otra extensión de FoxPro puede pintarlas como código.
+      const previa = ctx.scanned[line - 1];
+      const char = text.length - text.trimStart().length;
+      const length = text.trim().length;
+      if (previa?.isComment && previa.continues && length) out.push({ line, char, length, type: 'comment', modifiers: [] });
+      continue;
+    }
     const limit = s.commentStart >= 0 ? s.commentStart : text.length;
 
     // Literales que nombran una clase: `createobject("X")` y, vía los `stringResolvers` del plugin,

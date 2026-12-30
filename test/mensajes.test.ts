@@ -13,6 +13,7 @@ import { suppressionsOf } from '../src/core';
 import { deprecatedUseDiagnostics } from '../src/core';
 import { unusedLocalDiagnostics } from '../src/core';
 import { longMethodDiagnostics } from '../src/core';
+import { missingThisDiagnostics } from '../src/core';
 import { deepNestingDiagnostics } from '../src/core';
 import { buildCursorContext } from '../src/core';
 import type { ParseDiagnostic } from '../src/core';
@@ -59,6 +60,8 @@ beforeAll(() => {
   corpus.push({ uri: 'file:///c:/mensajes/Sobra.prg', text: 'function Sobrante\r\n\tlocal lcUsada, lcQueSobra\r\n\tlcUsada = 1\r\n\treturn lcUsada\r\nendfunc\r\n' });
   // S1 tampoco: ningún fixture tiene directivas de supresión.
   corpus.push({ uri: 'file:///c:/mensajes/Callado.prg', text: '* vfp-disable-next-line\r\nlcAlgo = 1\r\n' });
+  // M1 tampoco: ningún fixture llama a un método propio sin `this.`.
+  corpus.push({ uri: 'file:///c:/mensajes/SinThis.prg', text: 'define class SinThis as Custom\r\n\tfunction Usar() as Void\r\n\t\tCalcular()\r\n\tendfunc\r\n\tfunction Calcular() as Void\r\n\tendfunc\r\nenddefine\r\n' });
   // S138 tampoco: ningún fixture tiene un método de más de 100 líneas de código, y no vale la pena
   // guardar uno que sí.
   corpus.push({
@@ -98,6 +101,7 @@ function diagnosticosDe(c: Caso): ParseDiagnostic[] {
     ...argumentDiagnostics(c.uri, c.text, parsed, index, resolver, WS, { types: true, dodefaultArguments: true, assignments: true }),
     ...undeclaredVariableDiagnostics(c.uri, c.text, parsed, api),
     ...unusedLocalDiagnostics(c.uri, c.text, parsed, api),
+    ...missingThisDiagnostics(c.uri, c.text, parsed, api),
     ...longMethodDiagnostics(c.uri, c.text, parsed, api),
     ...deepNestingDiagnostics(c.uri, c.text, parsed, api),
     ...deprecatedUseDiagnostics(buildCursorContext(c.uri, c.text, parsed, { line: 0, character: 0 }, index, WS), resolver),
@@ -134,7 +138,7 @@ describe('P2.5: formato de los mensajes de diagnóstico', () => {
   });
 
   it('el corpus cubre todas las reglas del núcleo', () => {
-    expect(codigosEmitidos()).toEqual(['A1', 'D1', 'D2', 'L1', 'L2', 'N0', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'N7', 'S1', 'S134', 'S138', 'T1', 'T2']);
+    expect(codigosEmitidos()).toEqual(['A1', 'D1', 'D2', 'L1', 'L2', 'M1', 'N0', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'N7', 'S1', 'S134', 'S138', 'T1', 'T2']);
   });
 });
 

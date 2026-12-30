@@ -2,7 +2,7 @@
   "name": "asistente-vfp",
   "displayName": "Asistente VFP",
   "description": "Navegación semántica, ayuda contextual y docstrings NOTE para Visual FoxPro (.prg).",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "juan-rossano",
   "author": "Juan Rossano",
   "icon": "images/icon.png",
@@ -576,6 +576,38 @@
                 }
               ]
             },
+            "M1": {
+              "markdownDescription": "**Método llamado sin this** — sintaxis. Por defecto: `warning`.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "hint",
+                    "information",
+                    "warning",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "hint",
+                        "information",
+                        "warning",
+                        "error"
+                      ],
+                      "description": "Severidad con la que se publica el aviso."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
             "L1": {
               "markdownDescription": "**Variable no declarada** — variables. Por defecto: `information`.",
               "anyOf": [
@@ -887,6 +919,8 @@
     "@vscode/vsce": "3.2.1",
     "esbuild": "0.24.0",
     "typescript": "5.6.3",
-    "vitest": "2.1.8"
+    "vitest": "2.1.8",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.4.1"
   }
 }

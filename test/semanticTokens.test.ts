@@ -240,3 +240,14 @@ describe('semantic tokens: archivos que el índice no parsea entero', () => {
     expect(r.data).toEqual([]);
   });
 });
+
+describe('semantic tokens: comentarios que continúan', () => {
+  it('pinta las líneas que siguen a un comentario terminado en `;`, y no la primera ni el código', () => {
+    const texto = '\tNOTE\t[Contrato] Resumen. ;\r\n\t\tParametros: ;\r\n\t\t\ttcA - Descripcion.\r\n\tx = 1\r\n* suelto\r\n';
+    const { tokens } = tokensOf('base/Nota.prg', texto);
+    expect(tokens.filter((t) => t.type === 'comment')).toEqual([
+      { line: 1, char: 2, length: 'Parametros: ;'.length, type: 'comment', modifiers: [] },
+      { line: 2, char: 3, length: 'tcA - Descripcion.'.length, type: 'comment', modifiers: [] },
+    ]);
+  });
+});

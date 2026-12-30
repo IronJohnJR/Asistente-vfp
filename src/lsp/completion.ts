@@ -215,8 +215,8 @@ function templatesFor(inClass: boolean, s: CompletionSettings, separator: string
   const note = [
     `NOTE\t[${noteCategoryField(s.noteCategories)}] \${2:Resumen}. ;`,
     '\t\tParametros: ;',
-    '\t\t\t${4:tcParametro} - ${5:Descripción}. ;',
-    '\t\tRetorna: ${6:Void} - ${7:Descripción}.',
+    '\t\t\t${4:tcParametro} - ${5:Descripcion}. ;',
+    '\t\tRetorna: ${6:Void} - ${7:Descripcion}.',
     'function ${3:Nombre}( ${4:tcParametro} as String ) as ${6:Void}',
     '\t$0',
     'endfunc',

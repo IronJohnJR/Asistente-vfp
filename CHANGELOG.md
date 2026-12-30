@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1 — 30/12/2026
+
+Correcciones que salieron de la primera prueba de la 0.5.0.
+
+- **Regla nueva `M1`**: llamar a un método de la clase sin `this.` no daba ningún aviso ni mostraba los
+  parámetros. Ahora avisa, y la corrección rápida agrega `this.`.
+- **Un `NOTE` de varias líneas se ve entero como comentario**, también si otra extensión de FoxPro aporta los
+  colores. La gramática propia nunca se había cargado, porque el archivo tenía un error de formato.
+- **El `NOTE` que genera la extensión, y los snippets, van en ASCII**: antes el texto de ejemplo hacía saltar `N5`.
+
 ## 0.5.0 — 30/12/2026
 
 El análisis pasa a un proyecto propio, [Asistente-core](https://github.com/IronJohnJR/Asistente-core),

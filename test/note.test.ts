@@ -108,7 +108,7 @@ describe('quick fixes de NOTE', () => {
     const n2 = d.filter((x) => x.code === 'N2' && (x.data as { kind?: string })?.kind === 'noteAddParams');
     const actions = noteCodeActions(URI, n2, n2[0].range, text, undefined, NEUTRO);
     const add = actions.find((a) => a.title.includes('tnDos'))!;
-    expect(add.edit!.changes![URI][0].newText).toMatch(/tcUno - Uno\. ;\r\n\t+tnDos - Descripción\.$/);
+    expect(add.edit!.changes![URI][0].newText).toMatch(/tcUno - Uno\. ;\r\n\t+tnDos - Descripcion\.$/);
   });
 
   it('ofrece cada categoría configurada', () => {
@@ -126,7 +126,7 @@ describe('quick fixes de NOTE', () => {
     const g = actions.find((a) => a.title.startsWith('Generar NOTE'))!;
     expect(g.title).toBe('Generar NOTE desde la firma de Algo');
     expect(g.edit!.changes![URI][0].newText).toBe(
-      'NOTE\t[Contrato] Resumen de qué hace. ;\r\n\t\tParametros: ;\r\n\t\t\ttcA - Descripción. ;\r\n\t\tRetorna: String - Descripción.\r\n',
+      'NOTE\t[Contrato] Resumen de que hace. ;\r\n\t\tParametros: ;\r\n\t\t\ttcA - Descripcion. ;\r\n\t\tRetorna: String - Descripcion.\r\n',
     );
     // Sin categorías configuradas queda un hueco para escribirla.
     const neutro = noteCodeActions(URI, [], { start: pos, end: pos }, text, ctxDe(text, 'function Algo'), NEUTRO);

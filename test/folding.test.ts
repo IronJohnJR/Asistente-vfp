@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { FoldingRange, FoldingRangeKind, SelectionRange } from 'vscode-languageserver-types';
-import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
-import { buildCursorContext } from '../src/core/features/resolve';
-import { foldingRanges } from '../src/core/features/folding';
-import { selectionRanges } from '../src/core/features/selectionRange';
+import { SymbolIndex, LayerInfo } from '../src/core';
+import { buildCursorContext } from '../src/core';
+import { foldingRanges } from '../src/core';
+import { selectionRanges } from '../src/core';
 import { loadFixture, parseFixture } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'base', priority: 0, role: 'source' };

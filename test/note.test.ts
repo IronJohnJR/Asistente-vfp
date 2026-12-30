@@ -1,12 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
-import { parsePrg } from '../src/core/parser/prgParser';
-import { splitLines, readPrgSync } from '../src/core/text/encoding';
-import { pathToUri } from '../src/core/uri';
-import { buildCursorContext } from '../src/core/features/resolve';
-import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from '../src/core/features/noteDiagnostics';
-import { toLspDiagnostic } from '../src/core/features/diagnostics';
-import { CORE_RULES, RuleRegistry } from '../src/core/features/rules';
+import { SymbolIndex, LayerInfo } from '../src/core';
+import { parsePrg } from '../src/core';
+import { splitLines, readPrgSync } from '../src/core';
+import { pathToUri } from '../src/core';
+import { buildCursorContext } from '../src/core';
+import { noteCodeActions, noteDiagnostics, reclassifyNoteDiagnostics, type NoteSettings } from '../src/core';
+import { toLspDiagnostic } from '../src/core';
+import { CORE_RULES, RuleRegistry } from '../src/core';
 import { coreRuleContext, fixturePath, posOf } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'notas', priority: 0, role: 'source' };

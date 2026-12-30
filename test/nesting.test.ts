@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parsePrg } from '../src/core/parser/prgParser';
-import { DEEP_NESTING, DEFAULT_MAX_NESTING, deepNestingDiagnostics, NESTING_KINDS } from '../src/core/features/nesting';
-import { CORE_RULES, RuleRegistry } from '../src/core/features/rules';
-import { toLspDiagnostic } from '../src/core/features/diagnostics';
-import { splitLines } from '../src/core/text/encoding';
-import type { HostApi, VfpPlugin } from '../src/core/plugin';
+import { parsePrg } from '../src/core';
+import { DEEP_NESTING, DEFAULT_MAX_NESTING, deepNestingDiagnostics, NESTING_KINDS } from '../src/core';
+import { CORE_RULES, RuleRegistry } from '../src/core';
+import { toLspDiagnostic } from '../src/core';
+import { splitLines } from '../src/core';
+import type { HostApi, VfpPlugin } from '../src/core';
 import { coreRuleContext } from './helpers';
 
 const URI = 'file:///c:/x/anidado.prg';

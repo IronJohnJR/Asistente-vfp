@@ -5,13 +5,13 @@ import {
   scanSuppressions,
   suppressFix,
   suppressionsOf,
-} from '../src/core/features/suppressions';
-import { CORE_RULES, RuleRegistry } from '../src/core/features/rules';
+} from '../src/core';
+import { CORE_RULES, RuleRegistry } from '../src/core';
 import type { Diagnostic } from 'vscode-languageserver-types';
 
-const APP = ['app', DEFAULT_SUPPRESS_PREFIX];
+const PREFIJOS = ['app', DEFAULT_SUPPRESS_PREFIX];
 const lineas = (s: string): string[] => s.split('\n');
-const mapa = (s: string, prefijos = APP) => suppressionsOf(lineas(s), prefijos, new RuleRegistry(CORE_RULES)).map;
+const mapa = (s: string, prefijos = PREFIJOS) => suppressionsOf(lineas(s), prefijos, new RuleRegistry(CORE_RULES)).map;
 
 describe('P3.3: supresión desde el código', () => {
   it('`disable-next-line` calla la línea de abajo, y solo el código nombrado', () => {
@@ -77,17 +77,17 @@ describe('P3.3: supresión desde el código', () => {
   });
 
   it('una directiva sin códigos no suprime nada y avisa con S1', () => {
-    const r = suppressionsOf(lineas(['* app-disable-next-line', 'x = 1'].join('\n')), APP);
+    const r = suppressionsOf(lineas(['* app-disable-next-line', 'x = 1'].join('\n')), PREFIJOS);
     expect(r.diagnostics).toHaveLength(1);
     expect(r.diagnostics[0].code).toBe('S1');
     expect(r.diagnostics[0].range.start.line).toBe(0);
     expect(r.map.has(1, 'T1')).toBe(false);
     // Y una bien escrita no avisa.
-    expect(suppressionsOf(lineas('* app-disable-next-line T1'), APP).diagnostics).toHaveLength(0);
+    expect(suppressionsOf(lineas('* app-disable-next-line T1'), PREFIJOS).diagnostics).toHaveLength(0);
   });
 
   it('lo que no es una directiva se deja en paz', () => {
-    const { directives } = scanSuppressions(lineas(['* Un comentario cualquiera', '* app-nada T1', 'x = 1'].join('\n')), APP);
+    const { directives } = scanSuppressions(lineas(['* Un comentario cualquiera', '* app-nada T1', 'x = 1'].join('\n')), PREFIJOS);
     expect(directives).toHaveLength(0);
   });
 });

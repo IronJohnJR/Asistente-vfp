@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { CORE_RULES, RuleRegistry, ruleDocsProblems, type RuleDef } from '../src/core/features/rules';
-import { toLspDiagnostic } from '../src/core/features/diagnostics';
-import type { ParseDiagnostic } from '../src/core/model';
+import { CORE_RULES, RuleRegistry, ruleDocsProblems, type RuleDef } from '../src/core';
+import { toLspDiagnostic } from '../src/core';
+import type { ParseDiagnostic } from '../src/core';
 
 const regla = (code: string, extra: Partial<RuleDef> = {}): RuleDef => ({
   code,

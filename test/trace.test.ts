@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Connection } from 'vscode-languageserver';
-import { formatMs, readTraceMode, Tracer } from '../src/core/trace';
-import { LspHost } from '../src/core/lspHost';
+import { formatMs, readTraceMode, Tracer } from '../src/core';
+import { LspHost } from '../src/core';
 
 /** Reporter de progreso espía. */
 interface FakeBar {

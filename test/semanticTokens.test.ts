@@ -1,15 +1,15 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { SymbolIndex, LayerInfo } from '../src/core/index/symbolIndex';
-import { parsePrg } from '../src/core/parser/prgParser';
-import { readPrgSync } from '../src/core/text/encoding';
-import { pathToUri } from '../src/core/uri';
-import { buildCursorContext, Resolver } from '../src/core/features/resolve';
-import { encodeTokens, SemToken, semanticTokens, SEMANTIC_TOKEN_TYPES, tokensDelta } from '../src/core/features/semanticTokens';
+import { SymbolIndex, LayerInfo } from '../src/core';
+import { parsePrg } from '../src/core';
+import { readPrgSync } from '../src/core';
+import { pathToUri } from '../src/core';
+import { buildCursorContext, Resolver } from '../src/core';
+import { encodeTokens, SemToken, semanticTokens, SEMANTIC_TOKEN_TYPES, tokensDelta } from '../src/core';
 import type { Connection } from 'vscode-languageserver';
-import type { HostApi, VfpPlugin } from '../src/core/plugin';
-import { LspHost } from '../src/core/lspHost';
+import type { HostApi, VfpPlugin } from '../src/core';
+import { LspHost } from '../src/core';
 import { FIXTURES, posOf } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'base', priority: 0, role: 'source' };

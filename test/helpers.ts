@@ -1,11 +1,12 @@
 import * as path from 'path';
-import { readPrgSync } from '../src/core/text/encoding';
-import { pathToUri } from '../src/core/uri';
-import { parsePrg, ParseOptions } from '../src/core/parser/prgParser';
-import { CORE_RULES, RuleRegistry } from '../src/core/features/rules';
-import type { RuleContext } from '../src/core/features/diagnostics';
+import { readPrgSync } from '../src/core';
+import { pathToUri } from '../src/core';
+import { parsePrg, ParseOptions } from '../src/core';
+import { CORE_RULES, RuleRegistry } from '../src/core';
+import type { RuleContext } from '../src/core';
 
-export const FIXTURES = path.join(__dirname, 'fixtures', 'generic');
+/** Los fixtures son del núcleo, que está en la carpeta hermana. */
+export const FIXTURES = path.join(__dirname, '..', '..', 'Asistente-core', 'test', 'fixtures', 'generic');
 
 /**
  * Contexto de reglas para pasarle a `toLspDiagnostic`: las del núcleo y una URL de documentación.

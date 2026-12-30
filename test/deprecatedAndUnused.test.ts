@@ -1,13 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DiagnosticTag } from 'vscode-languageserver-types';
-import { SymbolIndex, type LayerInfo } from '../src/core/index/symbolIndex';
-import { parsePrg } from '../src/core/parser/prgParser';
-import { buildCursorContext, Resolver } from '../src/core/features/resolve';
-import { deprecatedUseDiagnostics } from '../src/core/features/deprecatedUses';
-import { removeLocalFix, unusedLocalDiagnostics } from '../src/core/features/unusedLocals';
-import { toLspDiagnostic } from '../src/core/features/diagnostics';
-import type { HostApi, VfpPlugin } from '../src/core/plugin';
-import type { ParseDiagnostic } from '../src/core/model';
+import { SymbolIndex, type LayerInfo } from '../src/core';
+import { parsePrg } from '../src/core';
+import { buildCursorContext, Resolver } from '../src/core';
+import { deprecatedUseDiagnostics } from '../src/core';
+import { removeLocalFix, unusedLocalDiagnostics } from '../src/core';
+import { toLspDiagnostic } from '../src/core';
+import type { HostApi, VfpPlugin } from '../src/core';
+import type { ParseDiagnostic } from '../src/core';
 import { coreRuleContext } from './helpers';
 
 const WS: LayerInfo = { id: 'ws', label: 'ws', priority: 0, role: 'source' };

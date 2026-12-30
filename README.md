@@ -73,9 +73,9 @@ que ASCII: cada equipo decide cuánto pedir.
 ## Reglas de diagnóstico
 
 Cada aviso lleva un código propio y estable. El código es un link: lleva a su fila de esta tabla. Todas las
-reglas están en un registro único (`src/core/features/rules.ts`), que es de donde salen la severidad, la
+reglas están en un registro único ([`rules.ts`](https://github.com/IronJohnJR/Asistente-core/blob/main/src/features/rules.ts), en Asistente-core), que es de donde salen la severidad, la
 categoría y el link; una distribución que use el núcleo como librería puede sumar las suyas por el gancho
-`register(api)` del plugin.
+`registerRules(rules)` del plugin.
 
 Además del código, cada regla declara —con el vocabulario de Sonar, para poder exportar los avisos a una
 herramienta de calidad— un **tipo** (`bug`, `codeSmell` o `vulnerability`), uno o más **impactos**

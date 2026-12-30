@@ -8,7 +8,12 @@ Lo que sigue es lo que hace falta para trabajar sobre el código.
 
 ## Desarrollo
 
+El análisis vive en [Asistente-core](https://github.com/IronJohnJR/Asistente-core), que tiene que estar
+clonado **en la carpeta hermana** `../Asistente-core`. npm lo enlaza y esbuild lo empaqueta dentro del
+`.vsix`. La versión 0.5.x de uno va con la 0.5.x del otro.
+
 ```bash
+(cd ../Asistente-core && npm install)
 npm install
 npm run build        # esbuild → dist/client.js y dist/server.js
 npm test             # vitest
@@ -24,15 +29,16 @@ VFP_BENCH_ROOT=c:/ruta/a/un/sistema/vfp npx vitest run test/bench.test.ts
 
 ### Estructura
 
-- `src/core/`: núcleo reutilizable (sin dependencia de `vscode`). Lo importan las extensiones que lo especializan.
-  - `text/`: lectura 1252, scanner de strings/comentarios, líneas lógicas (`;`).
-  - `parser/`: parser PRG tolerante, parser `NOTE`, Markdown.
-  - `index/`: índice de símbolos por capas, escaneo y cache.
-  - `features/`: resolución bajo el cursor, inferencia por asignación y providers LSP (completion, referencias, highlight, call hierarchy, inlay hints, CodeLens, semantic tokens, diagnósticos de `NOTE`).
-  - `data/`: catálogo de funciones nativas de VFP.
-  - `plugin.ts`: puntos de extensión (capas, resolución de tipos y de strings, inferencia de asignaciones, completion, diagnósticos, hover, CodeLens, estilo de plantillas, code actions).
+- `../Asistente-core`: parser, índice, resolución de tipos, reglas y sus correcciones. Una regla nueva va ahí;
+  acá se documenta en el README y el `package.json`, y `test/rules.test.ts` compara los tres.
+- `src/lsp/`: el servidor de lenguaje. No calcula diagnósticos: los pide con `analyzeFile` y los traduce.
   - `lspHost.ts`: conecta todo al protocolo LSP.
-- `src/server/server.ts`: servidor genérico (núcleo sin plugins).
+  - `plugin.ts`: `HostApi` y `VfpPlugin`, los puntos de extensión del núcleo más los del editor.
+  - `diagnostics.ts`, `codeActions.ts`: adaptadores de avisos y correcciones al formato del editor.
+  - el resto, un archivo por función del editor (completion, rename, CodeLens, semantic tokens…).
+- `src/core/index.ts`: fachada con el núcleo y el servidor en un solo import, para las extensiones que
+  especializan esta.
+- `src/server/server.ts`: servidor genérico (sin plugins).
 - `src/client/extension.ts`: cliente VS Code.
 
 ## Licencia de lo que se aporta
